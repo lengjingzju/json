@@ -2933,6 +2933,7 @@ next1:
     }
     item_array[++item_depth] = item;
     parent = item;
+    item = NULL;
     *root = *item_array;
 
 next2:
@@ -3360,6 +3361,7 @@ next1:
     }
     item_array[++item_depth] = item;
     parent = item;
+    item = NULL;
     *root = *item_array;
 
 next2:
