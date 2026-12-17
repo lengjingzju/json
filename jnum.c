@@ -277,7 +277,7 @@ int jnum_itoa(int32_t num, char *buffer)
     }
 
     if (num < 0) {
-        n = -num;
+        n = (uint32_t)0 - num;
         *s++ = '-';
     } else {
         n = num;
@@ -321,7 +321,7 @@ int jnum_ltoa(int64_t num, char *buffer)
     }
 
     if (num < 0) {
-        n = -num;
+        n = (uint64_t)0 - num;
         *s++ = '-';
     } else {
         n = num;

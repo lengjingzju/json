@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define JSON_VERSION                    0x050007
+#define JSON_VERSION                    0x050008
 #define JSON_SAX_APIS_SUPPORT           1
 
 /**************** json object structure / json对象结构 ****************/
@@ -495,10 +495,10 @@ static inline int json_set_key(json_object *json, json_string_t *jkey)
  */
 static inline int json_set_string_value(json_object *json, json_string_t *jstr)
 {
-    if (json->ikey.type == JSON_STRING) {
-        return json_string_strdup(jstr->str, &jstr->info, &json->value.vstr, &json->istr);
+    if (json->ikey.type != JSON_STRING) {
+        return -1;
     }
-    return -1;
+    return json_string_strdup(jstr->str, &jstr->info, &json->value.vstr, &json->istr);
 }
 
 /*
@@ -1146,7 +1146,7 @@ void pjson_memory_refresh(json_mem_t *mem);
  * @param   mgr [IN] 块内存管理器节点
  * @return  已分配的内存大小
  */
-int pjson_memory_statistics(json_mem_mgr_t *mgr);
+unsigned int pjson_memory_statistics(json_mem_mgr_t *mgr);
 
 /*
  * @brief   Create a pool json object without value
@@ -1320,10 +1320,10 @@ static inline int pjson_set_key(json_object *json, json_string_t *jkey, json_mem
  */
 static inline int pjson_set_string_value(json_object *json, json_string_t *jstr, json_mem_t *mem)
 {
-    if (json->ikey.type == JSON_STRING) {
-        return pjson_string_strdup(jstr->str, &jstr->info, &json->value.vstr, &json->istr, &mem->str_mgr);
+    if (json->ikey.type != JSON_STRING) {
+        return -1;
     }
-    return -1;
+    return pjson_string_strdup(jstr->str, &jstr->info, &json->value.vstr, &json->istr, &mem->str_mgr);
 }
 
 /*
