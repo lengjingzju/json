@@ -126,15 +126,15 @@ extern int dragonbox_dtoa(double num, char *buffer);
 #endif
 
 #if JSON_ERROR_PRINT_ENABLE
-#define JsonErr(fmt, ...) do {                                      \
+#define JsonErr(fmt, ...)       do {                                \
     printf("[JsonErr][%s:%d] ", __func__, __LINE__);                \
     printf(fmt, ##__VA_ARGS__);                                     \
 } while(0)
 
-#define JsonPareseErr(s)      do {                                  \
-    if (parse_ptr->str) {                                           \
+#define JsonParseErr(p, o, s)   do {                                \
+    if ((p)->str) {                                                 \
         char ptmp[32] = {0};                                        \
-        strncpy(ptmp, parse_ptr->str + parse_ptr->offset, 31);      \
+        strncpy(ptmp, (p)->str + (p)->offset + (o), 31);            \
         JsonErr("====%s====\n%s\n", s, ptmp);                       \
     } else {                                                        \
         JsonErr("%s\n", s);                                         \
@@ -142,8 +142,8 @@ extern int dragonbox_dtoa(double num, char *buffer);
 } while(0)
 
 #else
-#define JsonErr(fmt, ...)     do {} while(0)
-#define JsonPareseErr(s)      do {} while(0)
+#define JsonErr(fmt, ...)       do {} while(0)
+#define JsonParseErr(p, o, s)   do {} while(0)
 #endif
 
 /**************** gcc builtin ****************/
@@ -152,12 +152,14 @@ extern int dragonbox_dtoa(double num, char *buffer);
 #define UNUSED_ATTR                     __attribute__((unused))
 #define FALLTHROUGH_ATTR                __attribute__((fallthrough))
 #define INLINE_ATTR                     __attribute__((always_inline))
+#define NOINLINE_ATTR                   __attribute__((noinline))
 #define likely(cond)                    __builtin_expect(!!(cond), 1)
 #define unlikely(cond)                  __builtin_expect(!!(cond), 0)
 #else
 #define UNUSED_ATTR
 #define FALLTHROUGH_ATTR
 #define INLINE_ATTR
+#define NOINLINE_ATTR
 #define likely(cond)                    (cond)
 #define unlikely(cond)                  (cond)
 #endif
@@ -440,6 +442,334 @@ err:
     return NULL;
 }
 
+static inline char _is_escape_char(uint8_t val)
+{
+#define ESCAPE_UTF16_VAL        1
+    /*
+    // To get char_escape_lut
+    #include <stdio.h>
+    #include <stdbool.h>
+
+    void print_char_escape_lut(bool escape_utf16)
+    {
+        int i = 0, ch = 0;
+        printf("static const char char_escape_lut[256] = {\n");
+        for (i = 0; i < 256; ++i) {
+            switch (i) {
+            case '\"': ch = '\"'; break;
+            case '\\': ch = '\\'; break;
+            case '\b': ch = 'b' ; break;
+            case '\f': ch = 'f' ; break;
+            case '\n': ch = 'n' ; break;
+            case '\r': ch = 'r' ; break;
+            case '\t': ch = 't' ; break;
+            case '\v': ch = 'v' ; break;
+            default: ch = i < ' ' && escape_utf16 ? 1 : 0; break;
+            }
+            if ((i & 0xF) == 0)
+                printf("    ");
+            printf("%-3d, ", ch);
+            if ((i & 0xF) == 0xF)
+                printf("\n");
+        }
+        printf("};\n");
+    }
+
+    int main(void)
+    {
+        printf("#if JSON_PRINT_UTF16_SUPPORT\n\n");
+        print_char_escape_lut(1);
+        printf("#else\n\n");
+        print_char_escape_lut(0);
+        printf("#endif\n\n");
+        return 0;
+    }
+    */
+
+    static const char char_escape_lut[256] = {
+#if JSON_PRINT_UTF16_SUPPORT
+        1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 98 , 116, 110, 118, 102, 114, 1  , 1  ,
+        1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  ,
+#else
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 98 , 116, 110, 118, 102, 114, 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+#endif
+        0  , 0  , 34 , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 92 , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
+        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0
+    };
+
+    return char_escape_lut[val];
+}
+
+int json_str_to_escaped(char *dst, const char *src, uint32_t len)
+{
+    char *cur = dst;
+    const unsigned char *str = (const unsigned char *)src;
+    const unsigned char *bak = str;
+    const unsigned char *end = str + len;
+    unsigned char c = '\0', ch = '\0';
+    size_t size = 0;
+
+loop:
+#if JSON_MANUAL_LOOP_UNFOLD
+    for ( ; end - str >= 8; str += 8) {
+        if (unlikely(_is_escape_char(str[0]))) {           goto next; }
+        if (unlikely(_is_escape_char(str[1]))) { str += 1; goto next; }
+        if (unlikely(_is_escape_char(str[2]))) { str += 2; goto next; }
+        if (unlikely(_is_escape_char(str[3]))) { str += 3; goto next; }
+        if (unlikely(_is_escape_char(str[4]))) { str += 4; goto next; }
+        if (unlikely(_is_escape_char(str[5]))) { str += 5; goto next; }
+        if (unlikely(_is_escape_char(str[6]))) { str += 6; goto next; }
+        if (unlikely(_is_escape_char(str[7]))) { str += 7; goto next; }
+    }
+#endif
+    for ( ; str < end; ++str) {
+        if (unlikely(_is_escape_char(*str))) goto next;
+    }
+
+    size = str - bak;
+    memcpy(cur, bak, size);
+    cur += size;
+    *cur = '\0';
+    return (int)(cur - dst);
+
+next:
+    c = *str;
+    ch = _is_escape_char(c);
+
+    size = str - bak;
+    memcpy(cur, bak, size);
+    cur += size;
+#if JSON_PRINT_UTF16_SUPPORT
+    if (unlikely(ch == ESCAPE_UTF16_VAL)) {
+        static const char hex_char_lut[] = {
+            '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
+        };
+        memcpy(cur, "\\u00", 4);
+        cur += 4;
+        *cur++ = hex_char_lut[c >> 4 & 0xf];
+        *cur++ = hex_char_lut[c & 0xf];
+    }
+    else
+#endif
+    {
+        *cur++ = '\\';
+        *cur++ = ch;
+    }
+    ++str;
+    bak = str;
+    goto loop;
+}
+
+static inline uint32_t _parse_hex4(const unsigned char *str, uint32_t err_code)
+{
+    int i = 0;
+    uint32_t val = 0;
+
+    for (i = 0; i < 4; ++i) {
+        switch (str[i]) {
+        case '0': case '1': case '2': case '3': case '4':
+        case '5': case '6': case '7': case '8': case '9':
+            val = (val << 4) + (str[i] - '0');
+            break;
+        case 'a': case 'b': case 'c': case 'd': case 'e': case 'f':
+            val = (val << 4) + 10 + (str[i] - 'a');
+            break;
+        case 'A': case 'B': case 'C': case 'D': case 'E': case 'F':
+            val = (val << 4) + 10 + (str[i] - 'A');
+            break;
+        default:
+            return err_code;
+        }
+    }
+
+    return val;
+}
+
+static int utf16_literal_to_utf8(const unsigned char *start_str, const unsigned char *finish_str, unsigned char **pptr)
+{ /* copy from cJSON */
+    const unsigned char *str = start_str;
+    unsigned char *ptr = *pptr;
+
+    int seq_len = 0;
+    int i = 0;
+    unsigned long uc = 0;
+    unsigned int  uc1 = 0, uc2 = 0;
+    unsigned char len = 0;
+    unsigned char first_byte_mark = 0;
+
+    /* converts a UTF-16 literal to UTF-8, A literal can be one or two sequences of the form \uXXXX */
+    if ((finish_str - str) < 6)                             /* input ends unexpectedly */
+        goto fail;
+    str += 2;
+    uc1 = _parse_hex4(str, 0xDFFF);                         /* get the first utf16 sequence */
+    if (((uc1 >= 0xDC00) && (uc1 <= 0xDFFF)))               /* check first_code is valid */
+        goto fail;
+    if ((uc1 >= 0xD800) && (uc1 <= 0xDBFF)) {               /* UTF16 surrogate pair */
+        str += 4;
+        seq_len = 12;                                       /* \uXXXX\uXXXX */
+        if ((finish_str - str) < 6)                         /* input ends unexpectedly */
+            goto fail;
+        if ((str[0] != '\\') || (str[1] != 'u'))            /* missing second half of the surrogate pair */
+            goto fail;
+        str += 2;
+        uc2 = _parse_hex4(str, 0xE000);                     /* get the second utf16 sequence */
+        if ((uc2 < 0xDC00) || (uc2 > 0xDFFF))               /* check second_code is valid */
+            goto fail;
+        uc = 0x10000 + (((uc1 & 0x3FF) << 10) | (uc2 & 0x3FF)); /* calculate the unicode uc from the surrogate pair */
+    } else {
+        seq_len = 6;                                        /* \uXXXX */
+        uc = uc1;
+    }
+
+    /* encode as UTF-8 takes at maximum 4 bytes to encode: 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx */
+    if (uc < 0x80) {                                        /* normal ascii, encoding 0xxxxxxx */
+        len = 1;
+    } else if (uc < 0x800) {                                /* two bytes, encoding 110xxxxx 10xxxxxx */
+        len = 2;
+        first_byte_mark = 0xC0;                             /* 11000000 */
+    } else if (uc < 0x10000) {                              /* three bytes, encoding 1110xxxx 10xxxxxx 10xxxxxx */
+        len = 3;
+        first_byte_mark = 0xE0;                             /* 11100000 */
+    } else if (uc <= 0x10FFFF) {                            /* four bytes, encoding 1110xxxx 10xxxxxx 10xxxxxx 10xxxxxx */
+        len = 4;
+        first_byte_mark = 0xF0;                             /* 11110000 */
+    }  else {                                               /* invalid unicode */
+        goto fail;
+    }
+    for (i = len - 1; i > 0; --i) {                         /* encode as utf8 */
+        ptr[i] = (unsigned char)((uc | 0x80) & 0xBF);       /* 10xxxxxx */
+        uc >>= 6;
+    }
+    if (len > 1) {                                          /* encode first byte */
+        ptr[0] = (unsigned char)((uc | first_byte_mark) & 0xFF);
+    } else {
+        ptr[0] = (unsigned char)(uc & 0x7F);
+    }
+
+    *pptr += len;
+    return seq_len;
+
+fail:
+    return 0;
+}
+
+int json_escaped_to_str(char *dst, const char *str, uint32_t len)
+{
+    char *cur = dst;
+    const char *last = str, *end = str + len;
+    int size = 0, seq_len = 0;
+
+    while (str < end) {
+        if (unlikely(*str++ == '\\')) {
+            size = (int)(str - last - 1);
+            memcpy(cur, last, size);
+            cur += size;
+
+            switch ((*str++)) {
+            case 'b' : *cur++ = '\b'; break;
+            case 'f' : *cur++ = '\f'; break;
+            case 'n' : *cur++ = '\n'; break;
+            case 'r' : *cur++ = '\r'; break;
+            case 't' : *cur++ = '\t'; break;
+            case 'v' : *cur++ = '\v'; break;
+            case '\"': *cur++ = '\"'; break;
+            case '\'': *cur++ = '\''; break;
+            case '\\': *cur++ = '\\'; break;
+            case '/' : *cur++ = '/' ; break;
+#if JSON_PARSE_SPECIAL_CHAR
+            case '\r': if (*str == '\n') ++str; break;
+            case '\n': break;
+#endif
+            case 'u' :
+                str -= 2;
+                if (unlikely((seq_len = utf16_literal_to_utf8((unsigned char*)str,
+                    (unsigned char*)end, (unsigned char**)&cur)) == 0)) {
+                    JsonErr("invalid utf16 code(\\u%c)!\n", str[2]);
+                    return -1;
+                }
+                str += seq_len;
+                break;
+            default :
+                JsonErr("invalid escape character(\\%c)!\n", *(str - 1));
+                return -1;
+            }
+
+            last = str;
+        }
+    }
+
+    size = (int)(str - last);
+    memcpy(cur, last, size);
+    cur += size;
+    *cur = '\0';
+    return (int)(cur - dst);
+}
+
+int json_escaped_mv_str(char *str, uint32_t len)
+{
+    char *cur = str;
+    const char *bak = str, *last = str, *end = str + len;
+    int size = 0, seq_len = 0;
+
+    while (str < end) {
+        if (unlikely(*str++ == '\\')) {
+            size = (int)(str - last - 1);
+            memmove(cur, last, size);
+            cur += size;
+
+            switch ((*str++)) {
+            case 'b' : *cur++ = '\b'; break;
+            case 'f' : *cur++ = '\f'; break;
+            case 'n' : *cur++ = '\n'; break;
+            case 'r' : *cur++ = '\r'; break;
+            case 't' : *cur++ = '\t'; break;
+            case 'v' : *cur++ = '\v'; break;
+            case '\"': *cur++ = '\"'; break;
+            case '\'': *cur++ = '\''; break;
+            case '\\': *cur++ = '\\'; break;
+            case '/' : *cur++ = '/' ; break;
+#if JSON_PARSE_SPECIAL_CHAR
+            case '\r': if (*str == '\n') ++str; break;
+            case '\n': break;
+#endif
+            case 'u' :
+                str -= 2;
+                if (unlikely((seq_len = utf16_literal_to_utf8((unsigned char*)str,
+                    (unsigned char*)end, (unsigned char**)&cur)) == 0)) {
+                    JsonErr("invalid utf16 code(\\u%c)!\n", str[2]);
+                    return -1;
+                }
+                str += seq_len;
+                break;
+            default :
+                JsonErr("invalid escape character(\\%c)!\n", *(str - 1));
+                return -1;
+            }
+
+            last = str;
+        }
+    }
+
+    size = (int)(str - last);
+    memmove(cur, last, size);
+    cur += size;
+    *cur = '\0';
+    return (int)(cur - bak);
+}
+
 json_strinfo_t json_string_info_get(const char *str, const json_strinfo_t *orig)
 {
     json_strinfo_t info;
@@ -570,30 +900,35 @@ int json_set_binary_value(json_object *json, json_binary_t *jbin)
     return 0;
 }
 
-int json_get_number_value(json_object *json, json_type_t type, void *value)
+static inline void _get_number_value(json_type_t jtype, json_number_t *num,
+    json_type_t type, void *value)
 {
-#define _get_number(json, etype, val) do {                                    \
-    switch (json->ikey.type) {                                                \
-    case JSON_BOOL:   *(etype *)val = (etype)json->value.vnum.vbool;   break; \
-    case JSON_INT:    *(etype *)val = (etype)json->value.vnum.vint;    break; \
-    case JSON_HEX:    *(etype *)val = (etype)json->value.vnum.vhex;    break; \
-    case JSON_LINT:   *(etype *)val = (etype)json->value.vnum.vlint;   break; \
-    case JSON_LHEX:   *(etype *)val = (etype)json->value.vnum.vlhex;   break; \
-    case JSON_DOUBLE: *(etype *)val = (etype)json->value.vnum.vdbl;    break; \
-    default: *(etype *)val = (etype)0; JsonErr("wrong type!\n");   return -1; \
-    }                                                                         \
+#define _get_number(jtype, vnum, etype, val) do {                           \
+    switch (jtype) {                                                        \
+    case JSON_BOOL:   *(etype *)val = (etype)vnum->vbool;   break;          \
+    case JSON_INT:    *(etype *)val = (etype)vnum->vint;    break;          \
+    case JSON_HEX:    *(etype *)val = (etype)vnum->vhex;    break;          \
+    case JSON_LINT:   *(etype *)val = (etype)vnum->vlint;   break;          \
+    case JSON_LHEX:   *(etype *)val = (etype)vnum->vlhex;   break;          \
+    case JSON_DOUBLE: *(etype *)val = (etype)vnum->vdbl;    break;          \
+    default: *(etype *)val = (etype)0; JsonErr("wrong type!\n"); break;     \
+    }                                                                       \
 } while(0)
 
     switch (type) {
-    case JSON_BOOL:   _get_number(json, bool, value);       break;
-    case JSON_INT:    _get_number(json, int32_t, value);    break;
-    case JSON_HEX:    _get_number(json, uint32_t, value);   break;
-    case JSON_LINT:   _get_number(json, int64_t, value);    break;
-    case JSON_LHEX:   _get_number(json, uint64_t, value);   break;
-    case JSON_DOUBLE: _get_number(json, double, value);     break;
-    default:          JsonErr("wrong type!\n");         return -1;
+    case JSON_BOOL:   _get_number(jtype, num, bool, value);       break;
+    case JSON_INT:    _get_number(jtype, num, int32_t, value);    break;
+    case JSON_HEX:    _get_number(jtype, num, uint32_t, value);   break;
+    case JSON_LINT:   _get_number(jtype, num, int64_t, value);    break;
+    case JSON_LHEX:   _get_number(jtype, num, uint64_t, value);   break;
+    case JSON_DOUBLE: _get_number(jtype, num, double, value);     break;
+    default:          JsonErr("wrong type!\n");                   break;
     }
+}
 
+int json_get_number_value(json_object *json, json_type_t type, void *value)
+{
+    _get_number_value((json_type_t)json->ikey.type, &json->value.vnum, type, value);
     return json->ikey.type == type ? 0 : json->ikey.type;
 }
 
@@ -912,9 +1247,9 @@ int json_get_items(json_object *json, json_items_t *items)
 
                 item = json_list_entry_next(item, list, json_object);
             } while (item != first);
+            json_object_items_sort(items);
         }
 
-        json_object_items_sort(items);
         return 0;
     }
 
@@ -1294,7 +1629,7 @@ unsigned int pjson_memory_statistics(json_mem_mgr_t *mgr)
         json_mem_node_t *item = first;
 
         do {
-            size += item->size;
+            size += (uint32_t)item->size;
             item = json_list_entry_next(item, list, json_mem_node_t);
         } while (item != first);
     }
@@ -1645,6 +1980,590 @@ json_object *pjson_add_new_item_to_object(json_object *object, json_type_t type,
     return NULL;
 }
 
+/**************** json RAW editor APIs / RAW 模式半可编辑接口 ****************/
+
+#if JSON_RAW_APIS_SUPPORT
+
+#define RJSON_SET4(obj, t, p, e, v) ((obj)->keyval = (uint32_t)(t) | ((uint32_t)(p) << 4) | ((uint32_t)(e) << 5) | ((uint32_t)(v) << 6))
+#define RJSON_SET3(obj, t,    e, v) ((obj)->keyval = (uint32_t)(t) | ((uint32_t)(e) << 5) | ((uint32_t)(v) << 6))
+#define RJSON_SET2(obj, t,       v) ((obj)->keyval = (uint32_t)(t) | ((uint32_t)(v) << 6))
+
+void rjson_dom_free(rjson_dom_t *dom)
+{
+    if (!dom)
+        return;
+    if (dom->ptr) {
+        json_free(dom->ptr);
+        dom->ptr = NULL;
+    }
+    dom->offset = 0;
+
+    rjson_mem_t *extra = &dom->mems[1];
+    if (extra->str) {
+        json_free(extra->str);
+        extra->str = NULL;
+    }
+    extra->offset = 0;
+}
+
+static char *_rjson_extra_reserve(rjson_dom_t *dom, uint32_t need)
+{
+    rjson_mem_t *extra = &dom->mems[1];
+    uint32_t size = extra->size + (extra->size >> 1);
+
+    if (unlikely(size < extra->offset + need)) {
+        size = extra->offset + need + JSON_POOL_MEM_SIZE_DEF;
+    }
+
+    char *new_str = (char *)json_realloc(extra->str, size);
+    if (unlikely(!new_str)) {
+        JsonErr("malloc failed!\n");
+        return NULL;
+    }
+    extra->str = new_str;
+    extra->size = size;
+    return extra->str + extra->offset;
+}
+
+/* Budget for bytes that an edited value can emit WITHOUT being a content
+ * slice: the worst cases are an equal literal ("false" + ',' = 6, i.e. +4
+ * over the 2-byte baseline "0,") and a regenerated BINARY header
+ * ('<' + 8 digits + ':' + '>' + ',' = 12, i.e. +10 over the baseline).
+ * Reserve 6 extra bytes per edit in mems[1].offset (instead of only the
+ * trailing NUL), so that
+ * the one-shot bound L0 + E + 4N + 128 stays strict: the 4N term covers
+ * the worst equal-literal edit ("0" -> "false", net +4), while these 6 bytes
+ * cover the remaining excess of a regenerated BINARY header.
+ */
+#define RJSON_BINARY_EDIT_BUDGET    5
+
+static int _rjson_extra_strdup(rjson_dom_t *dom, rjson_object *json,
+    const char *buf, uint32_t len, uint32_t extra_len)
+{
+    rjson_mem_t *extra = &dom->mems[1];
+    char *dst = NULL;
+
+    if (unlikely(!extra->str || extra->offset + len + extra_len + 1 > extra->size)) {
+        dst = _rjson_extra_reserve(dom, len + extra_len + 1);
+        if (!dst) {
+            JsonErr("malloc failed!\n");
+            return -1;
+        }
+    } else {
+        dst = extra->str + extra->offset;
+    }
+
+    memcpy(dst, buf, len);
+    dst[len] = '\0';
+
+    RJSON_PROVIDED_SET(json, 1);
+    RJSON_VALUE_SET(json, len);
+    json->offset = extra->offset;
+    extra->offset += len + extra_len + 1;
+    return 0;
+}
+
+int rjson_string_info_get(const char *str, json_strinfo_t *pinfo)
+{
+    json_strinfo_t info;
+    uint32_t i = 0, escaped = 0;
+    int ret = 0;
+
+    memset(&info, 0, sizeof(info));
+
+    if (str) {
+        for (i = 0; str[i]; ++i) {
+            switch (str[i]) {
+            case '\\':
+                escaped = 1;
+                if (!str[i + 1])
+                    ret = -1;
+                else
+                    ++i;
+                break;
+            case '\"':
+                escaped = 1;
+                ret = -1;
+            default:
+#if JSON_PRINT_UTF16_SUPPORT
+                if ((unsigned char)str[i] < ' ') {
+                    escaped = 1;
+                    ret = -1;
+                }
+#endif
+                break;
+            }
+        }
+        info.escaped = escaped;
+        info.len = i;
+    }
+
+    pinfo->escaped = info.escaped;
+    pinfo->len = info.len;
+
+    return ret;
+}
+
+uint32_t rjson_string_hash_code(json_string_t *jstr)
+{
+    if (!jstr->info.len)
+        rjson_string_info_get(jstr->str, &jstr->info);
+    return _string_hash_code(jstr->str, jstr->info.len);
+}
+
+int rjson_set_tape_string(rjson_dom_t *dom, rjson_object *json, const char *str)
+{
+    json_type_t type = (json_type_t)RJSON_TYPE_GET(json);
+    if (type != JSON_STRING && type != JSON_KEY) {
+        return -1;
+    }
+    json_strinfo_t info = {0};
+    info = json_string_info_get(str, &info);
+
+    uint32_t len = info.len;
+    uint32_t alloced = len;
+    if (info.escaped) {
+#if JSON_PRINT_UTF16_SUPPORT
+        alloced = (len << 2) + (len << 1) + 1;
+#else
+        alloced = (len << 1) + 1;
+#endif
+    }
+
+    rjson_mem_t *extra = &dom->mems[1];
+    char *dst = NULL;
+
+    if (unlikely(!extra->str || extra->offset + alloced + 1 > extra->size)) {
+        dst = _rjson_extra_reserve(dom, alloced + 1);
+        if (!dst) {
+            JsonErr("malloc failed!\n");
+            return -1;
+        }
+    } else {
+        dst = extra->str + extra->offset;
+    }
+
+    if (info.escaped) {
+        len = (uint32_t)json_str_to_escaped(dst, str, len);
+    } else {
+        memcpy(dst, str, len);
+    }
+    dst[len] = '\0';
+
+    RJSON_SET4(json, type, 1, info.escaped, len);
+    json->offset = extra->offset;
+    extra->offset += len + 1;
+    return 0;
+}
+
+int rjson_set_key(rjson_dom_t *dom, rjson_object *json, json_string_t *jkey)
+{
+    if (json == dom->ptr) {
+        return -1;
+    }
+    --json;
+    if (RJSON_TYPE_GET(json) != JSON_KEY) {
+        return -1;
+    }
+    if (!jkey->info.len) {
+        if (rjson_string_info_get(jkey->str, &jkey->info) < 0)
+            return -1;
+    }
+
+    uint32_t len = jkey->info.len;
+    if (len) {
+        if (_rjson_extra_strdup(dom, json, jkey->str, len, 0) < 0)
+            return -1;
+        RJSON_ESCAPED_SET(json, jkey->info.escaped);
+    } else {
+        RJSON_VALUE_SET(json, 0);
+        RJSON_ESCAPED_SET(json, 0);
+        json->offset = 0;
+    }
+
+    return 0;
+}
+
+int rjson_set_string_value(rjson_dom_t *dom, rjson_object *json, json_string_t *jstr)
+{
+    if (RJSON_TYPE_GET(json) != JSON_STRING) {
+        return -1;
+    }
+    if (!jstr->info.len) {
+        if (rjson_string_info_get(jstr->str, &jstr->info) < 0)
+            return -1;
+    }
+
+    uint32_t len = jstr->info.len;
+    if (len) {
+        if (_rjson_extra_strdup(dom, json, jstr->str, len, 0) < 0)
+            return -1;
+        RJSON_ESCAPED_SET(json, jstr->info.escaped);
+    } else {
+        RJSON_VALUE_SET(json, 0);
+        RJSON_ESCAPED_SET(json, 0);
+        json->offset = 0;
+    }
+
+    return 0;
+}
+
+int rjson_set_binary_value(rjson_dom_t *dom, rjson_object *json, json_binary_t *jbin)
+{
+    if (RJSON_TYPE_GET(json) != JSON_BINARY) {
+        return -1;
+    }
+
+    uint32_t len = jbin->info.len;
+    if (len) {
+        if (_rjson_extra_strdup(dom, json, (char *)jbin->bin, len, RJSON_BINARY_EDIT_BUDGET) < 0)
+            return -1;
+    } else {
+        RJSON_VALUE_SET(json, 0);
+        json->offset = 0;
+    }
+
+    return 0;
+}
+
+int rjson_get_number_value(rjson_dom_t *dom, rjson_object *json, json_type_t type, void *value)
+{
+    json_type_t val_type = (json_type_t)RJSON_TYPE_GET(json);
+    uint32_t val_escaped = RJSON_ESCAPED_GET(json);
+    uint32_t val_value = RJSON_VALUE_GET(json);
+    const char *val_str = dom->mems[RJSON_PROVIDED_GET(json)].str + json->offset;
+    json_number_t vnum;
+
+    switch (val_type) {
+    case JSON_RNUM:
+        if (likely(!val_escaped)) {
+            jnum_parse_num(val_str, (jnum_type_t *)&val_type, (jnum_value_t *)&vnum);
+            if (unlikely(val_type == JSON_NULL)) {
+                JsonErr("Not number!\n");
+                break;
+            }
+        } else {
+            val_type = JSON_DOUBLE;
+            switch (val_value) {
+            case JNUM_NAN: vnum.vlhex = 0x7FF0000000000001; break;
+            case JNUM_INF: vnum.vlhex = 0x7FF0000000000000; break;
+            case JNUM_NINF: vnum.vlhex = 0xFFF0000000000000; break;
+            default: break;
+            }
+        }
+        break;
+
+    case JSON_BOOL:
+        vnum.vbool = val_value != 0;
+        break;
+    default:
+        break;
+    }
+    _get_number_value(val_type, &vnum, type, value);
+    return val_type == type ? 0 : val_type;
+}
+
+int rjson_set_number_value(rjson_dom_t *dom, rjson_object *json, json_type_t type, void *value)
+{
+    json_type_t val_type = (json_type_t)RJSON_TYPE_GET(json);
+    if (val_type != JSON_RNUM && val_type != JSON_BOOL) {
+        JsonErr("wrong type!\n");
+        return -1;
+    }
+
+    double d;
+    uint64_t bits = 0;
+    uint32_t len = 0;
+    char buf[64];
+
+    switch (type) {
+    case JSON_BOOL:
+        RJSON_SET2(json, JSON_BOOL, *(bool *)value != 0);
+        break;
+    case JSON_INT:
+        len = (uint32_t)jnum_itoa(*(int32_t *)value, buf);
+        break;
+    case JSON_HEX:
+        len = (uint32_t)jnum_htoa(*(uint32_t *)value, buf);
+        break;
+    case JSON_LINT:
+        len = (uint32_t)jnum_ltoa(*(int64_t *)value, buf);
+        break;
+    case JSON_LHEX:
+        len = (uint32_t)jnum_lhtoa(*(uint64_t *)value, buf);
+        break;
+    case JSON_DOUBLE:
+        d = *(double *)value;
+        memcpy(&bits, &d, sizeof(bits));
+        if ((bits & 0x7ff0000000000000ull) == 0x7ff0000000000000ull) {
+            uint32_t flag = (bits & 0x000fffffffffffffull) ? JNUM_NAN : ((bits >> 63) ? JNUM_NINF : JNUM_INF);
+            RJSON_SET3(json, JSON_RNUM, 1, flag);
+        } else {
+            len = (uint32_t)json_dtoa(d, buf);
+        }
+        break;
+    default:
+        return -1;
+    }
+
+    if (len) {
+        if (_rjson_extra_strdup(dom, json, buf, len, 0) < 0)
+            return -1;
+        RJSON_TYPE_SET(json, JSON_RNUM);
+        RJSON_ESCAPED_SET(json, 0);
+    }
+
+    return 0;
+}
+
+rjson_object *rjson_get_array_item(rjson_dom_t *dom, rjson_object *json, int seq, rjson_object **prev)
+{
+    if (RJSON_TYPE_GET(json) != JSON_ARRAY) {
+        return NULL;
+    }
+
+    if (!!prev && !!(*prev)) {
+        rjson_object *item = *prev;
+        uint32_t type = RJSON_TYPE_GET(item);
+        rjson_object *next = (type == JSON_ARRAY || type == JSON_OBJECT) ? (dom->ptr + item->offset) : (item + 1);
+        return ((uint32_t)(next - dom->ptr) < json->offset) ? next : NULL;
+    }
+
+    if (seq < 0 || (int)RJSON_VALUE_GET(json) <= seq) {
+        return NULL;
+    }
+
+    rjson_object *item = json + 1, *pitem = NULL;
+    int count = 0;
+    do {
+        if (count++ == seq) {
+            if (prev)
+                *prev = pitem;
+            return item;
+        }
+        uint32_t type = RJSON_TYPE_GET(item);
+        pitem = item;
+        item = (type == JSON_ARRAY || type == JSON_OBJECT) ? (dom->ptr + item->offset) : (item + 1);
+    } while (1);
+}
+
+rjson_object *rjson_get_object_item(rjson_dom_t *dom, rjson_object *json,
+    const char *key, rjson_object **prev)
+{
+    if (RJSON_TYPE_GET(json) != JSON_OBJECT) {
+        return NULL;
+    }
+
+    uint32_t klen = (key && key[0]) ? (uint32_t)strlen(key) : 0;
+    uint32_t end = json->offset;
+
+    if (!!prev && !!(*prev)) {
+        rjson_object *item = *prev;
+        uint32_t type = RJSON_TYPE_GET(item);
+        uint32_t idx = (type == JSON_ARRAY || type == JSON_OBJECT) ? (item->offset) : (uint32_t)(item - dom->ptr + 1);
+        if (idx < end) {
+            item = dom->ptr + idx;
+            const char *str = dom->mems[RJSON_PROVIDED_GET(item)].str + item->offset;
+            if (RJSON_VALUE_GET(item) == klen) {
+                if (klen == 0 || memcmp(key, str, klen) == 0) {
+                    return item + 1;
+                }
+            }
+        }
+    }
+
+    rjson_object *item = json + 1, *pitem = NULL;
+    uint32_t idx = (uint32_t)(item - dom->ptr);
+    while (idx < end) {
+        const char *str = dom->mems[RJSON_PROVIDED_GET(item)].str + item->offset;
+        if (RJSON_VALUE_GET(item) == klen) {
+            if (klen == 0 || memcmp(key, str, klen) == 0) {
+                if (prev)
+                    *prev = pitem;
+                return item + 1;
+            }
+        }
+        ++item;
+        uint32_t type = RJSON_TYPE_GET(item);
+        pitem = item;
+        item = (type == JSON_ARRAY || type == JSON_OBJECT) ? (dom->ptr + item->offset) : (item + 1);
+        idx = (uint32_t)(item - dom->ptr);
+    }
+
+    return NULL;
+}
+
+rjson_object *rjson_search_object_item(rjson_dom_t *dom, rjson_items_t *items,
+    json_string_t *jkey, uint32_t hash)
+{
+    int left = 0, right = 0, middle = 0, i = 0, count = 0;
+    rjson_object *json = NULL;
+    const char *str = NULL;
+    if (!hash)
+        hash = rjson_string_hash_code(jkey);
+
+    count = items->count;
+    if (!count)
+        return NULL;
+
+    right = count - 1;
+    while (left <= right) {
+        middle = (left + right) >> 1;
+        if (hash == items->items[middle].hash) {
+            if (!items->conflicted)
+                return items->items[middle].json;
+
+            if (jkey->info.len) {
+                for (i = middle; i < count; ++i) {
+                    if (hash != items->items[i].hash)
+                        break;
+                    json = items->items[i].json - 1;
+                    str = dom->mems[RJSON_PROVIDED_GET(json)].str + json->offset;
+                    if (jkey->info.len == RJSON_VALUE_GET(json) && memcmp(jkey->str, str, jkey->info.len) == 0)
+                        return json + 1;
+                }
+                for (i = middle - 1; i >= 0; --i) {
+                    if (hash != items->items[i].hash)
+                        break;
+                    json = items->items[i].json - 1;
+                    str = dom->mems[RJSON_PROVIDED_GET(json)].str + json->offset;
+                    if (jkey->info.len == RJSON_VALUE_GET(json) && memcmp(jkey->str, str, jkey->info.len) == 0)
+                        return json + 1;
+                }
+            } else {
+                for (i = middle; i < count; ++i) {
+                    if (hash != items->items[i].hash)
+                        break;
+                    json = items->items[i].json - 1;
+                    if (!RJSON_VALUE_GET(json))
+                        return json + 1;
+                }
+                for (i = middle - 1; i >= 0; --i) {
+                    if (hash != items->items[i].hash)
+                        break;
+                    json = items->items[i].json - 1;
+                    if (!RJSON_VALUE_GET(json))
+                        return json + 1;
+                }
+            }
+            return NULL;
+        }
+
+        if (hash > items->items[middle].hash)
+            left = middle + 1;
+        else
+            right = middle - 1;
+    }
+    return NULL;
+}
+
+static int _rjson_hash_cmp(const void *a, const void *b)
+{
+    uint32_t ha = ((const rjson_item_t *)a)->hash;
+    uint32_t hb = ((const rjson_item_t *)b)->hash;
+    return (ha > hb) - (ha < hb);
+}
+
+static inline void rjson_object_items_sort(rjson_items_t *items)
+{
+    items->conflicted = 0;
+    if (items->count > 1) {
+        uint32_t i = 0;
+        qsort(items->items, items->count, sizeof(rjson_item_t), _rjson_hash_cmp);
+        for (i = 1; i < items->count; ++i) {
+            if (items->items[i-1].hash == items->items[i].hash) {
+                items->conflicted = 1;
+                break;
+            }
+        }
+    }
+}
+
+void rjson_free_items(rjson_items_t *items)
+{
+    if (items->items)
+        json_free(items->items);
+    items->items = NULL;
+    items->conflicted = 0;
+    items->total = 0;
+    items->count = 0;
+}
+
+int rjson_get_items(rjson_dom_t *dom, rjson_object *json, rjson_items_t *items)
+{
+    uint32_t type = RJSON_TYPE_GET(json);
+    items->count = 0;
+    items->conflicted = 0;
+
+    if (type == JSON_ARRAY) {
+        uint32_t end = json->offset;
+        rjson_object *item = json + 1;
+        uint32_t idx = (uint32_t)(item - dom->ptr);
+
+        /* Walk the tape: a container item stores the index right after its
+         * closing bracket in `offset`, so it can be skipped in O(1). */
+        while (idx < end) {
+            if (items->count == items->total) {
+                items->total += JSON_ITEM_NUM_PLUS_DEF;
+                rjson_item_t *new_items = (rjson_item_t *)json_realloc(items->items, items->total * sizeof(rjson_item_t));
+                if (new_items) {
+                    items->items = new_items;
+                } else {
+                    JsonErr("malloc failed!\n");
+                    json_free(items->items);
+                    items->items = NULL;
+                    goto err;
+                }
+            }
+            items->items[items->count].hash = 0;
+            items->items[items->count++].json = item;
+
+            uint32_t t = RJSON_TYPE_GET(item);
+            item = (t == JSON_ARRAY || t == JSON_OBJECT) ? (dom->ptr + item->offset) : (item + 1);
+            idx = (uint32_t)(item - dom->ptr);
+        }
+        return 0;
+    }
+
+    if (type == JSON_OBJECT) {
+        uint32_t end = json->offset;
+        rjson_object *item = json + 1;
+        uint32_t idx = (uint32_t)(item - dom->ptr);
+
+        while (idx < end) {
+            if (items->count == items->total) {
+                items->total += JSON_ITEM_NUM_PLUS_DEF;
+                rjson_item_t *new_items = (rjson_item_t *)json_realloc(items->items, items->total * sizeof(rjson_item_t));
+                if (new_items) {
+                    items->items = new_items;
+                } else {
+                    JsonErr("malloc failed!\n");
+                    json_free(items->items);
+                    items->items = NULL;
+                    goto err;
+                }
+            }
+            const char *str = dom->mems[RJSON_PROVIDED_GET(item)].str + item->offset;
+            uint32_t len = RJSON_VALUE_GET(item);
+            items->items[items->count].hash = _string_hash_code(str, len);
+            items->items[items->count++].json = item + 1;
+
+            ++item; /* JSON_KEY item -> its value item */
+            uint32_t t = RJSON_TYPE_GET(item);
+            item = (t == JSON_ARRAY || t == JSON_OBJECT) ? (dom->ptr + item->offset) : (item + 1);
+            idx = (uint32_t)(item - dom->ptr);
+        }
+        rjson_object_items_sort(items);
+        return 0;
+    }
+
+    return -1;
+err:
+    rjson_free_items(items);
+    return -1;
+}
+#endif
+
 /**************** json print apis ****************/
 
 typedef struct _json_print_t {
@@ -1663,77 +2582,6 @@ typedef struct _json_print_t {
 
 #define GET_BUF_USED_SIZE(bp) ((bp)->cur - (bp)->ptr)
 #define GET_BUF_FREE_SIZE(bp) ((bp)->size - ((bp)->cur - (bp)->ptr))
-
-static inline char _is_escape_char(uint8_t val)
-{
-#define ESCAPE_UTF16_VAL        1
-    /*
-    // To get char_escape_lut
-    #include <stdio.h>
-    #include <stdbool.h>
-
-    void print_char_escape_lut(bool escape_utf16)
-    {
-        int i = 0, ch = 0;
-        printf("static const char char_escape_lut[256] = {\n");
-        for (i = 0; i < 256; ++i) {
-            switch (i) {
-            case '\"': ch = '\"'; break;
-            case '\\': ch = '\\'; break;
-            case '\b': ch = 'b' ; break;
-            case '\f': ch = 'f' ; break;
-            case '\n': ch = 'n' ; break;
-            case '\r': ch = 'r' ; break;
-            case '\t': ch = 't' ; break;
-            case '\v': ch = 'v' ; break;
-            default: ch = i < ' ' && escape_utf16 ? 1 : 0; break;
-            }
-            if ((i & 0xF) == 0)
-                printf("    ");
-            printf("%-3d, ", ch);
-            if ((i & 0xF) == 0xF)
-                printf("\n");
-        }
-        printf("};\n");
-    }
-
-    int main(void)
-    {
-        printf("#if JSON_PRINT_UTF16_SUPPORT\n\n");
-        print_char_escape_lut(1);
-        printf("#else\n\n");
-        print_char_escape_lut(0);
-        printf("#endif\n\n");
-        return 0;
-    }
-    */
-
-    static const char char_escape_lut[256] = {
-#if JSON_PRINT_UTF16_SUPPORT
-        1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 98 , 116, 110, 118, 102, 114, 1  , 1  ,
-        1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  ,
-#else
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 98 , 116, 110, 118, 102, 114, 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-#endif
-        0  , 0  , 34 , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 92 , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0
-    };
-
-    return char_escape_lut[val];
-}
 
 static json_object** _item_array_realloc(json_object **item_array, json_object **stack_array, int item_total)
 {
@@ -1865,23 +2713,11 @@ err:
 
 static int _json_print_escape_string(json_print_t *print_ptr, const char *val, json_strinfo_t *info, size_t addi_size)
 {
-#define _JSON_PRINT_SEGMENT()   do {  \
-    size = str - bak - 1;             \
-    memcpy(cur, bak, size);           \
-    cur += size;                      \
-    bak = str;                        \
-} while(0)
-
-    unsigned char c = '\0', ch = '\0';
-    size_t len = 0, size = 0, alloced = 0;
-    const unsigned char *str = NULL, *bak = NULL, *end = NULL;
     char *cur = NULL;
+    int ret = 0;
+    size_t len = info->len;
 
-    len = info->len;
-    str = (const unsigned char *)val;
-    bak = str;
-    end = str + len;
-
+    size_t alloced = 0;
 #if JSON_PRINT_UTF16_SUPPORT
     alloced = (len << 2) + (len << 1) + 3 + addi_size;
 #else
@@ -1889,53 +2725,16 @@ static int _json_print_escape_string(json_print_t *print_ptr, const char *val, j
 #endif
     _PRINT_PTR_REALLOC(alloced);
     cur = print_ptr->cur;
+
     *cur++ = '\"';
-
-loop:
-#if JSON_MANUAL_LOOP_UNFOLD
-    while (end - str >= 8) {
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
+    ret = json_str_to_escaped(cur, val, (uint32_t)len);
+    if (ret < 0) {
+        goto err;
     }
-#endif
-    while (end > str) {
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
-    }
-    goto end;
-
-next:
-    _JSON_PRINT_SEGMENT();
-#if JSON_PRINT_UTF16_SUPPORT
-    if (unlikely(ch == ESCAPE_UTF16_VAL)) {
-        static const char hex_char_lut[] = {
-            '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
-        };
-        memcpy(cur, "\\u00", 4);
-        cur += 4;
-        *cur++ = hex_char_lut[c >> 4 & 0xf];
-        *cur++ = hex_char_lut[c & 0xf];
-    }
-    else
-#endif
-    {
-        *cur++ = '\\';
-        *cur++ = ch;
-    }
-    goto loop;
-
-end:
-    ++str;
-    _JSON_PRINT_SEGMENT();
+    cur += ret;
     *cur++ = '\"';
     print_ptr->cur = cur;
     return 0;
-
 err:
     JsonErr("malloc failed!\n");
     return -1;
@@ -1971,7 +2770,7 @@ static inline int _json_print_binary(json_print_t *print_ptr, const void *val, j
     _PRINT_PTR_REALLOC(len + 24 + addi_size);
     cur = print_ptr->cur;
     *cur++ = '<';
-    cur += jnum_itoa(len, cur);
+    cur += jnum_itoa((int32_t)len, cur);
     *cur++ = ':';
     memcpy(cur, val, len);
     cur += len;
@@ -2023,6 +2822,7 @@ err:
     item_count = print_ptr->item_count;                                           \
 } while(0)
 
+NOINLINE_ATTR
 static int _json_print_value_format(json_print_t *print_ptr, json_object *json)
 {
     json_object *stack_array[JSON_ITEM_NUM_PLUS_DEF];
@@ -2171,6 +2971,7 @@ err:
     return -1;
 }
 
+NOINLINE_ATTR
 static int _json_print_value_unformat(json_print_t *print_ptr, json_object *json)
 {
     json_object *stack_array[JSON_ITEM_NUM_PLUS_DEF];
@@ -2675,6 +3476,480 @@ char *json_sax_print_finish(json_sax_print_hd handle, size_t *length, json_print
 }
 #endif
 
+#if JSON_RAW_APIS_SUPPORT
+
+static uint32_t *_rjson_item_array_realloc(uint32_t *item_array, uint32_t *stack_array, int item_total)
+{
+    if (item_array == stack_array) {
+        item_array = (uint32_t *)json_malloc(sizeof(uint32_t) * item_total);
+        if (likely(item_array)) {
+            memcpy(item_array, stack_array, sizeof(uint32_t) * JSON_ITEM_NUM_PLUS_DEF);
+        } else {
+            JsonErr("malloc failed!\n");
+        }
+    } else {
+        uint32_t *new_array = (uint32_t *)json_realloc(item_array, sizeof(uint32_t) * item_total);
+        if (likely(new_array)) {
+            item_array = new_array;
+        } else {
+            JsonErr("malloc failed!\n");
+            json_free(item_array);
+            item_array = NULL;
+        }
+    }
+
+    return item_array;
+}
+
+NOINLINE_ATTR
+static int _rjson_print_format(json_print_t *print_ptr, const rjson_dom_t *dom)
+{
+    uint32_t stack_array[JSON_ITEM_NUM_PLUS_DEF];
+    uint32_t *item_array = stack_array;
+    int item_depth = -1, item_total = JSON_ITEM_NUM_PLUS_DEF;
+
+    rjson_object *dom_ptr = dom->ptr;
+    uint32_t dom_cnt = 0;
+    size_t need_size = 0, extra_size = 128;
+    char *cur = print_ptr->cur;
+    char *end = print_ptr->ptr + print_ptr->size;
+
+    rjson_object *key_item = NULL, *val_item = NULL, *parent_item = NULL;
+    const char *key_str = NULL, *val_str = NULL;
+    uint32_t key_type = 0, key_value = 0;
+    uint32_t val_type = 0, val_escaped = 0, val_value = 0, val_offset = 0;
+    uint32_t parent_type = 0, parent = 0, parent_end = 0;
+    uint32_t last_type = 0;
+    bool is_first = false;
+
+    while (1) {
+        key_item = dom_ptr + dom_cnt++;
+        key_type = RJSON_TYPE_GET(key_item);
+
+        if (key_type == JSON_KEY) {
+            key_value = RJSON_VALUE_GET(key_item);
+            key_str = dom->mems[RJSON_PROVIDED_GET(key_item)].str + key_item->offset;
+            val_item = dom_ptr + dom_cnt++;
+            val_type = RJSON_TYPE_GET(val_item);
+        } else {
+            key_value = 0;
+            key_str = NULL;
+            val_item = key_item;
+            val_type = key_type;
+        }
+        val_escaped = RJSON_ESCAPED_GET(val_item);
+        val_value = RJSON_VALUE_GET(val_item);
+        val_offset = val_item->offset;
+        val_str = dom->mems[RJSON_PROVIDED_GET(val_item)].str + val_offset;
+
+        /* need_size = key_value + val_value + 128 + (item_depth + 2) * (item_depth + 2); */
+        need_size = key_value + val_value + extra_size;
+        if (unlikely((uint32_t)(end - cur) < need_size)) {
+            print_ptr->size = print_ptr->size * 3 / 2;
+            size_t used = cur - print_ptr->ptr;
+            if (print_ptr->size < used + need_size)
+                print_ptr->size = used + need_size + print_ptr->plus_size;
+            char *new_ptr = (char *)json_realloc(print_ptr->ptr, print_ptr->size);
+            if (unlikely(!new_ptr))
+                goto err;
+            print_ptr->ptr = new_ptr;
+            print_ptr->cur = new_ptr + used;
+            cur = print_ptr->cur;
+            end = new_ptr + print_ptr->size;
+        }
+
+        if (item_depth >= 0) {
+            uint32_t depth = (uint32_t)(item_depth + 1);
+
+            if (parent_type == JSON_OBJECT) {
+                *cur++ = '\n';
+                memset(cur, '\t', depth);
+                cur += depth;
+            } else if (!is_first) {
+                if (val_type == JSON_ARRAY) {
+                    *cur++ = '\n';
+                    memset(cur, '\t', depth);
+                    cur += depth;
+                } else {
+                    *cur++ = ' ';
+                }
+            } else if (val_type == JSON_OBJECT || val_type == JSON_ARRAY) {
+                *cur++ = '\n';
+                memset(cur, '\t', depth);
+                cur += depth;
+            }
+        }
+        is_first = false;
+
+        if (key_type == JSON_KEY) {
+            if (key_value) {
+                *cur++ = '"';
+                memcpy(cur, key_str, key_value);
+                cur += key_value;
+                memcpy(cur, "\":\t", 3);
+                cur += 3;
+            } else {
+                memcpy(cur, "\"\":\t", 4);
+                cur += 4;
+            }
+        }
+
+        switch (val_type) {
+        case JSON_ARRAY:
+        case JSON_OBJECT:
+            if (val_offset == dom_cnt) {
+                memcpy(cur, (val_type == JSON_ARRAY) ? "[]" : "{}", 2);
+                cur += 2;
+                break;
+            }
+
+            *cur++ = (val_type == JSON_ARRAY) ? '[' : '{';
+            if (unlikely(item_depth >= item_total - 1)) {
+                item_total += JSON_ITEM_NUM_PLUS_DEF;
+                item_array = _rjson_item_array_realloc(item_array, stack_array, item_total);
+                if (!item_array) {
+                    goto err;
+                }
+            }
+
+            parent = dom_cnt - 1;
+            parent_type = val_type;
+            parent_end = val_offset;
+            item_array[++item_depth] = parent;
+            /* (item_depth + 2)^^2 - (item_depth - 1 + 2)^^2 */
+            extra_size += (item_depth << 1) + 3;
+            is_first = true;
+            continue;
+
+        case JSON_STRING:
+            if (val_value) {
+                *cur++ = '"';
+                memcpy(cur, val_str, val_value);
+                cur += val_value;
+                *cur++ = '"';
+            } else {
+                memcpy(cur, "\"\"", 2);
+                cur += 2;
+            }
+            break;
+
+        case JSON_BINARY:
+            if (val_value) {
+                *cur++ = '<';
+                cur += jnum_itoa(val_value, cur);
+                *cur++ = ':';
+                memcpy(cur, val_str, val_value);
+                cur += val_value;
+                *cur++ = '>';
+            } else {
+                memcpy(cur, "<0:>", 4);
+                cur += 4;
+            }
+            break;
+
+        case JSON_RNUM:
+            if (likely(!val_escaped)) {
+                memcpy(cur, val_str, val_value);
+                cur += val_value;
+            } else {
+                switch (val_value) {
+                case JNUM_NAN:  memcpy(cur, "nan", 4);  cur += 3; break;
+                case JNUM_INF:  memcpy(cur, "inf", 4);  cur += 3; break;
+                case JNUM_NINF: memcpy(cur, "-inf", 4); cur += 4; break;
+                default: goto err;
+                }
+            }
+            break;
+
+        case JSON_BOOL:
+            if (val_value) {
+                memcpy(cur, "true", 4);
+                cur += 4;
+            } else {
+                memcpy(cur, "false", 5);
+                cur += 5;
+            }
+            break;
+
+        case JSON_NULL:
+            memcpy(cur, "null", 4);
+            cur += 4;
+            break;
+
+        default:
+            goto err;
+        }
+
+        last_type = val_type;
+        if (item_depth >= 0) {
+next:
+            if (dom_cnt == parent_end) {
+                if ((parent_type == JSON_OBJECT ||
+                    last_type == JSON_OBJECT || last_type == JSON_ARRAY)) {
+                    *cur++ = '\n';
+                    memset(cur, '\t', (size_t)item_depth);
+                    cur += item_depth;
+                }
+                *cur++ = (parent_type == JSON_ARRAY) ? ']' : '}';
+                last_type = parent_type;
+                if (item_depth > 0) {
+                    parent = item_array[--item_depth];
+                    parent_item = dom_ptr + parent;
+                    parent_type = RJSON_TYPE_GET(parent_item);
+                    parent_end = parent_item->offset;
+                    /* (item_depth + 2 + 1)^^2 - (item_depth + 2)^^2 */
+                    extra_size -= (item_depth << 1) + 5;
+                    goto next;
+                } else {
+                    goto end;
+                }
+            } else {
+                *cur++ = ',';
+            }
+        } else {
+            goto end;
+        }
+    }
+
+end:
+    print_ptr->cur = cur;
+    if (item_array && item_array != stack_array) {
+       json_free(item_array);
+    }
+    return 0;
+err:
+    if (item_array && item_array != stack_array) {
+       json_free(item_array);
+    }
+    return -1;
+}
+
+NOINLINE_ATTR
+static int _rjson_print_unformat(json_print_t *print_ptr, const rjson_dom_t *dom)
+{
+    uint32_t stack_array[JSON_ITEM_NUM_PLUS_DEF];
+    uint32_t *item_array = stack_array;
+    int item_depth = -1, item_total = JSON_ITEM_NUM_PLUS_DEF;
+
+    rjson_object *dom_ptr = dom->ptr;
+    uint32_t dom_cnt = 0;
+    char *cur = print_ptr->cur;
+
+    rjson_object *key_item = NULL, *val_item = NULL, *parent_item = NULL;
+    const char *key_str = NULL, *val_str = NULL;
+    uint32_t key_type = 0, key_value = 0;
+    uint32_t val_type = 0, val_escaped = 0, val_value = 0, val_offset = 0;
+    uint32_t parent_type = 0, parent = 0, parent_end = 0;
+
+    while (1) {
+        key_item = dom_ptr + dom_cnt++;
+        key_type = RJSON_TYPE_GET(key_item);
+
+        if (key_type == JSON_KEY) {
+            key_value = RJSON_VALUE_GET(key_item);
+            key_str = dom->mems[RJSON_PROVIDED_GET(key_item)].str + key_item->offset;
+            val_item = dom_ptr + dom_cnt++;
+            val_type = RJSON_TYPE_GET(val_item);
+        } else {
+            key_value = 0;
+            key_str = NULL;
+            val_item = key_item;
+            val_type = key_type;
+        }
+        val_escaped = RJSON_ESCAPED_GET(val_item);
+        val_value = RJSON_VALUE_GET(val_item);
+        val_offset = val_item->offset;
+        val_str = dom->mems[RJSON_PROVIDED_GET(val_item)].str + val_offset;
+
+        /* need_size = key_value + val_value + 128 + (item_depth + 2); */
+
+        if (key_type == JSON_KEY) {
+            if (key_value) {
+                *cur++ = '"';
+                memcpy(cur, key_str, key_value);
+                cur += key_value;
+                memcpy(cur, "\":", 2);
+                cur += 2;
+            } else {
+                memcpy(cur, "\"\":", 3);
+                cur += 3;
+            }
+        }
+
+        switch (val_type) {
+        case JSON_ARRAY:
+        case JSON_OBJECT:
+            if (val_offset == dom_cnt) {
+                memcpy(cur, (val_type == JSON_ARRAY) ? "[]" : "{}", 2);
+                cur += 2;
+                break;
+            }
+
+            *cur++ = (val_type == JSON_ARRAY) ? '[' : '{';
+            if (unlikely(item_depth >= item_total - 1)) {
+                item_total += JSON_ITEM_NUM_PLUS_DEF;
+                item_array = _rjson_item_array_realloc(item_array, stack_array, item_total);
+                if (!item_array) {
+                    goto err;
+                }
+            }
+
+            parent = dom_cnt - 1;
+            parent_type = val_type;
+            parent_end = val_offset;
+            item_array[++item_depth] = parent;
+            continue;
+
+        case JSON_STRING:
+            if (val_value) {
+                *cur++ = '"';
+                memcpy(cur, val_str, val_value);
+                cur += val_value;
+                *cur++ = '"';
+            } else {
+                memcpy(cur, "\"\"", 2);
+                cur += 2;
+            }
+            break;
+
+        case JSON_BINARY:
+            if (val_value) {
+                *cur++ = '<';
+                cur += jnum_itoa(val_value, cur);
+                *cur++ = ':';
+                memcpy(cur, val_str, val_value);
+                cur += val_value;
+                *cur++ = '>';
+            } else {
+                memcpy(cur, "<0:>", 4);
+                cur += 4;
+            }
+            break;
+
+        case JSON_RNUM:
+            if (likely(!val_escaped)) {
+                memcpy(cur, val_str, val_value);
+                cur += val_value;
+            } else {
+                switch (val_value) {
+                case JNUM_NAN:  memcpy(cur, "nan", 4);  cur += 3; break;
+                case JNUM_INF:  memcpy(cur, "inf", 4);  cur += 3; break;
+                case JNUM_NINF: memcpy(cur, "-inf", 4); cur += 4; break;
+                default: goto err;
+                }
+            }
+            break;
+
+        case JSON_BOOL:
+            if (val_value) {
+                memcpy(cur, "true", 4);
+                cur += 4;
+            } else {
+                memcpy(cur, "false", 5);
+                cur += 5;
+            }
+            break;
+
+        case JSON_NULL:
+            memcpy(cur, "null", 4);
+            cur += 4;
+            break;
+
+        default:
+            goto err;
+        }
+
+        if (item_depth >= 0) {
+next:
+            if (dom_cnt == parent_end) {
+                *cur++ = (parent_type == JSON_ARRAY) ? ']' : '}';
+                if (item_depth > 0) {
+                    parent = item_array[--item_depth];
+                    parent_item = dom_ptr + parent;
+                    parent_type = RJSON_TYPE_GET(parent_item);
+                    parent_end = parent_item->offset;
+                    goto next;
+                } else {
+                    goto end;
+                }
+            } else {
+                *cur++ = ',';
+            }
+        } else {
+            goto end;
+        }
+    }
+
+end:
+    print_ptr->cur = cur;
+    if (item_array && item_array != stack_array) {
+       json_free(item_array);
+    }
+    return 0;
+err:
+    if (item_array && item_array != stack_array) {
+       json_free(item_array);
+    }
+    return -1;
+}
+
+char *rjson_print_common(rjson_dom_t *dom, json_print_choice_t *choice)
+{
+    json_print_t print_val;
+    json_print_t *print_ptr = &print_val;
+
+    if (!dom || !choice || choice->path || !dom->ptr || !dom->offset) {
+        JsonErr("rjson print only supports printing to string!\n");
+        return NULL;
+    }
+    size_t total_size = dom->mems[0].size + dom->mems[1].offset + 128
+        + (size_t)dom->offset * (choice->format_flag ? JSON_PRINT_DEPTH_DEF : 4);
+
+    memset(print_ptr, 0, sizeof(*print_ptr));
+    print_ptr->fd = -1;
+    print_ptr->format_flag = choice->format_flag;
+    print_ptr->plus_size = choice->plus_size ? choice->plus_size : JSON_PRINT_SIZE_PLUS_DEF;
+    print_ptr->item_total = (int)dom->offset;
+
+    if (choice->ptr) {
+        if (choice->ptr->p) {
+            print_ptr->ptr = choice->ptr->p;
+            choice->ptr->p = NULL;
+        }
+        print_ptr->size = choice->ptr->size;
+        if (total_size < choice->ptr->size)
+            total_size = choice->ptr->size;
+    }
+
+    if (!print_ptr->ptr || print_ptr->size < total_size) {
+        char *new_ptr = (char *)json_realloc(print_ptr->ptr, total_size);
+        if (unlikely(!new_ptr)) {
+            JsonErr("malloc failed!\n");
+            goto err;
+        }
+        print_ptr->size = total_size;
+        print_ptr->ptr = new_ptr;
+    }
+    print_ptr->cur = print_ptr->ptr;
+
+    if (choice->format_flag) {
+        if (_rjson_print_format(print_ptr, dom) < 0)
+            goto err;
+    } else {
+        if (_rjson_print_unformat(print_ptr, dom) < 0)
+            goto err;
+    }
+
+    if (_print_val_release(print_ptr, false, &choice->str_len, choice->ptr) < 0)
+        goto err;
+    return print_ptr->ptr;
+
+err:
+    _print_val_release(print_ptr, true, NULL, NULL);
+    return NULL;
+}
+#endif
+
 typedef struct _json_parse_t {
     int fd;
     size_t size;
@@ -2886,99 +4161,6 @@ static inline json_type_t _json_parse_number(const char **sstr, json_number_t *v
     return type;
 }
 
-static inline uint32_t _parse_hex4(const unsigned char *str, uint32_t err_code)
-{
-    int i = 0;
-    uint32_t val = 0;
-
-    for (i = 0; i < 4; ++i) {
-        switch (str[i]) {
-        case '0': case '1': case '2': case '3': case '4':
-        case '5': case '6': case '7': case '8': case '9':
-            val = (val << 4) + (str[i] - '0');
-            break;
-        case 'a': case 'b': case 'c': case 'd': case 'e': case 'f':
-            val = (val << 4) + 10 + (str[i] - 'a');
-            break;
-        case 'A': case 'B': case 'C': case 'D': case 'E': case 'F':
-            val = (val << 4) + 10 + (str[i] - 'A');
-            break;
-        default:
-            return err_code;
-        }
-    }
-
-    return val;
-}
-
-static int utf16_literal_to_utf8(const unsigned char *start_str, const unsigned char *finish_str, unsigned char **pptr)
-{ /* copy from cJSON */
-    const unsigned char *str = start_str;
-    unsigned char *ptr = *pptr;
-
-    int seq_len = 0;
-    int i = 0;
-    unsigned long uc = 0;
-    unsigned int  uc1 = 0, uc2 = 0;
-    unsigned char len = 0;
-    unsigned char first_byte_mark = 0;
-
-    /* converts a UTF-16 literal to UTF-8, A literal can be one or two sequences of the form \uXXXX */
-    if ((finish_str - str) < 6)                             /* input ends unexpectedly */
-        goto fail;
-    str += 2;
-    uc1 = _parse_hex4(str, 0xDFFF);                         /* get the first utf16 sequence */
-    if (((uc1 >= 0xDC00) && (uc1 <= 0xDFFF)))               /* check first_code is valid */
-        goto fail;
-    if ((uc1 >= 0xD800) && (uc1 <= 0xDBFF)) {               /* UTF16 surrogate pair */
-        str += 4;
-        seq_len = 12;                                       /* \uXXXX\uXXXX */
-        if ((finish_str - str) < 6)                         /* input ends unexpectedly */
-            goto fail;
-        if ((str[0] != '\\') || (str[1] != 'u'))            /* missing second half of the surrogate pair */
-            goto fail;
-        str += 2;
-        uc2 = _parse_hex4(str, 0xE000);                     /* get the second utf16 sequence */
-        if ((uc2 < 0xDC00) || (uc2 > 0xDFFF))               /* check second_code is valid */
-            goto fail;
-        uc = 0x10000 + (((uc1 & 0x3FF) << 10) | (uc2 & 0x3FF)); /* calculate the unicode uc from the surrogate pair */
-    } else {
-        seq_len = 6;                                        /* \uXXXX */
-        uc = uc1;
-    }
-
-    /* encode as UTF-8 takes at maximum 4 bytes to encode: 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx */
-    if (uc < 0x80) {                                        /* normal ascii, encoding 0xxxxxxx */
-        len = 1;
-    } else if (uc < 0x800) {                                /* two bytes, encoding 110xxxxx 10xxxxxx */
-        len = 2;
-        first_byte_mark = 0xC0;                             /* 11000000 */
-    } else if (uc < 0x10000) {                              /* three bytes, encoding 1110xxxx 10xxxxxx 10xxxxxx */
-        len = 3;
-        first_byte_mark = 0xE0;                             /* 11100000 */
-    } else if (uc <= 0x10FFFF) {                            /* four bytes, encoding 1110xxxx 10xxxxxx 10xxxxxx 10xxxxxx */
-        len = 4;
-        first_byte_mark = 0xF0;                             /* 11110000 */
-    }  else {                                               /* invalid unicode */
-        goto fail;
-    }
-    for (i = len - 1; i > 0; --i) {                         /* encode as utf8 */
-        ptr[i] = (unsigned char)((uc | 0x80) & 0xBF);       /* 10xxxxxx */
-        uc >>= 6;
-    }
-    if (len > 1) {                                          /* encode first byte */
-        ptr[0] = (unsigned char)((uc | first_byte_mark) & 0xFF);
-    } else {
-        ptr[0] = (unsigned char)(uc & 0x7F);
-    }
-
-    *pptr += len;
-    return seq_len;
-
-fail:
-    return 0;
-}
-
 #if JSON_PARSE_SKIP_COMMENT
 static bool _skip_comment(json_parse_t *parse_ptr, int *pcnt)
 {
@@ -3086,57 +4268,6 @@ static inline void _skip_blank(json_parse_t *parse_ptr)
     _UPDATE_PARSE_OFFSET(cnt);
 }
 
-static int _parse_strcpy(char *ptr, const char *str, int nsize)
-{
-    const char *bak = ptr, *last = str, *end = str + nsize;
-    int size = 0, seq_len = 0;
-
-    while (str < end) {
-        if (unlikely(*str++ == '\\')) {
-            size = (int)(str - last - 1);
-            memcpy(ptr, last, size);
-            ptr += size;
-
-            switch ((*str++)) {
-            case 'b' : *ptr++ = '\b'; break;
-            case 'f' : *ptr++ = '\f'; break;
-            case 'n' : *ptr++ = '\n'; break;
-            case 'r' : *ptr++ = '\r'; break;
-            case 't' : *ptr++ = '\t'; break;
-            case 'v' : *ptr++ = '\v'; break;
-            case '\"': *ptr++ = '\"'; break;
-            case '\'': *ptr++ = '\''; break;
-            case '\\': *ptr++ = '\\'; break;
-            case '/' : *ptr++ = '/' ; break;
-#if JSON_PARSE_SPECIAL_CHAR
-            case '\r': if (*str == '\n') ++str; break;
-            case '\n': break;
-#endif
-            case 'u' :
-                str -= 2;
-                if (unlikely((seq_len = utf16_literal_to_utf8((unsigned char*)str,
-                    (unsigned char*)end, (unsigned char**)&ptr)) == 0)) {
-                    JsonErr("invalid utf16 code(\\u%c)!\n", str[2]);
-                    return -1;
-                }
-                str += seq_len;
-                break;
-            default :
-                JsonErr("invalid escape character(\\%c)!\n", *(str - 1));
-                return -1;
-            }
-
-            last = str;
-        }
-    }
-
-    size = (int)(str - last);
-    memcpy(ptr, last, size);
-    ptr += size;
-    *ptr = '\0';
-    return (int)(ptr - bak);
-}
-
 static int _parse_strlen(json_parse_t *parse_ptr, char end_ch UNUSED_END_CH, int *escaped)
 {
 #define PARSE_READ_SIZE    128
@@ -3198,7 +4329,7 @@ static int _parse_strlen(json_parse_t *parse_ptr, char end_ch UNUSED_END_CH, int
     }
 
 err:
-    JsonPareseErr("str format err!");
+    JsonParseErr(parse_ptr, 0, "str format err!");
     return -1;
 }
 
@@ -3227,8 +4358,8 @@ static int _json_parse_string(json_parse_t *parse_ptr,
         memcpy(ptr, str, len);
         ptr[len] = '\0';
     } else {
-        if (unlikely((len = _parse_strcpy(ptr, str, len)) < 0)) {
-            JsonErr("_parse_strcpy failed!\n");
+        if (unlikely((len = json_escaped_to_str(ptr, str, len)) < 0)) {
+            JsonErr("json_escaped_to_str failed!\n");
             if (parse_ptr->mem == &s_invalid_json_mem)
                 json_free(ptr);
             goto err;
@@ -3242,7 +4373,7 @@ static int _json_parse_string(json_parse_t *parse_ptr,
     return len;
 
 err:
-    JsonPareseErr("parse string failed!");
+    JsonParseErr(parse_ptr, 0, "parse string failed!");
     return -1;
 }
 
@@ -3261,7 +4392,7 @@ static int _json_parse_key(json_parse_t *parse_ptr, json_string_t *jkey)
 #endif
         if (unlikely(str[1] == str[0])) {
 #if !JSON_PARSE_EMPTY_KEY
-            JsonPareseErr("key is empty!");
+            JsonParseErr(parse_ptr, 0, "key is empty!");
             goto err;
 #else
             _UPDATE_PARSE_OFFSET(2);
@@ -3278,7 +4409,7 @@ static int _json_parse_key(json_parse_t *parse_ptr, json_string_t *jkey)
         parse_ptr->skip_blank(parse_ptr);
         _get_parse_ptr(parse_ptr, 0, 1, &str);
         if (unlikely(*str != ':')) {
-            JsonPareseErr("key is not before ':'");
+            JsonParseErr(parse_ptr, 0, "key is not before ':'");
             goto err;
         }
         _UPDATE_PARSE_OFFSET(1);
@@ -3288,7 +4419,7 @@ static int _json_parse_key(json_parse_t *parse_ptr, json_string_t *jkey)
 #if JSON_PARSE_SPECIAL_QUOTES
         if (unlikely(*str == ':')) {
 #if !JSON_PARSE_EMPTY_KEY
-            JsonPareseErr("key is empty!");
+            JsonParseErr(parse_ptr, 0, "key is empty!");
             goto err;
 #else
             _UPDATE_PARSE_OFFSET(1);
@@ -3307,7 +4438,7 @@ static int _json_parse_key(json_parse_t *parse_ptr, json_string_t *jkey)
         }
         break;
 #else
-        JsonPareseErr("key is not started with quotes!");
+        JsonParseErr(parse_ptr, 0, "key is not started with quotes!");
         goto err;
 #endif
     }
@@ -3460,7 +4591,7 @@ static int _json_parse_single_value(json_parse_t *parse_ptr, char *str, json_str
     case '5': case '6': case '7': case '8': case '9':
         bak = str;
         if (unlikely((kinfo->type = _json_parse_number((const char **)&str, pnum)) == JSON_NULL)) {
-            JsonPareseErr("Not number!");
+            JsonParseErr(parse_ptr, 0, "Not number!");
             goto err;
         }
         _UPDATE_PARSE_OFFSET(str - bak);
@@ -3472,7 +4603,7 @@ static int _json_parse_single_value(json_parse_t *parse_ptr, char *str, json_str
             pnum->vbool = false;
             _UPDATE_PARSE_OFFSET(5);
         } else {
-            JsonPareseErr("invalid next ptr!");
+            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
             goto err;
         }
         break;
@@ -3482,7 +4613,7 @@ static int _json_parse_single_value(json_parse_t *parse_ptr, char *str, json_str
             pnum->vbool = true;
             _UPDATE_PARSE_OFFSET(4);
         } else {
-            JsonPareseErr("invalid next ptr!");
+            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
             goto err;
         }
         break;
@@ -3501,7 +4632,7 @@ static int _json_parse_single_value(json_parse_t *parse_ptr, char *str, json_str
             break;
         }
 #endif
-        JsonPareseErr("invalid next ptr!");
+        JsonParseErr(parse_ptr, 0, "invalid next ptr!");
         goto err;
 
 #if JSON_PARSE_SPECIAL_DOUBLE
@@ -3511,13 +4642,13 @@ static int _json_parse_single_value(json_parse_t *parse_ptr, char *str, json_str
             pnum->vlhex = 0x7FF0000000000000;
             _UPDATE_PARSE_OFFSET(3);
         } else {
-            JsonPareseErr("invalid next ptr!");
+            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
             goto err;
         }
         break;
 #endif
     default:
-        JsonPareseErr("invalid next ptr!");
+        JsonParseErr(parse_ptr, 0, "invalid next ptr!");
         goto err;
     }
 
@@ -3533,10 +4664,12 @@ static int _json_parse_value(json_parse_t *parse_ptr, json_object **root)
     json_object *item = NULL, *parent = NULL;
     json_string_t jkey = {0};
     char *str = NULL;
-    char end_ch = '\0';
+    char end_ch = '\0', parent_ch = '\0';
     int item_depth = -1, item_total = JSON_ITEM_NUM_PLUS_DEF;
+    bool retry = true;
 
     stack_array[0] = NULL;
+    _get_parse_ptr(parse_ptr, 0, 128, &str);
     goto next3;
 
 next1:
@@ -3550,7 +4683,6 @@ next1:
         }
     }
     item_array[++item_depth] = item;
-    parent = item;
     item = NULL;
     *root = *item_array;
 
@@ -3560,8 +4692,11 @@ next2:
     if (unlikely(_json_parse_key(parse_ptr, &jkey) < 0)) {
         goto err;
     }
+    parse_ptr->skip_blank(parse_ptr);
+    _get_parse_ptr(parse_ptr, 0, 128, &str);
 
 next3:
+    retry = true;
     if (unlikely((item = (json_object *)_parse_alloc(parse_ptr, sizeof(json_object), &parse_ptr->mem->obj_mgr)) == NULL)) {
         JsonErr("malloc failed!\n");
         goto err;
@@ -3570,9 +4705,6 @@ next3:
     item->ikey = jkey.info;
     memset(&jkey, 0, sizeof(json_string_t));
 
-    parse_ptr->skip_blank(parse_ptr);
-    _get_parse_ptr(parse_ptr, 0, 128, &str);
-
     if ((*str == '{') || (*str == '[')) {
         item->ikey.type = (*str == '[') ? JSON_ARRAY : JSON_OBJECT;
         end_ch = (*str == '[') ? ']' : '}';
@@ -3580,10 +4712,12 @@ next3:
         _UPDATE_PARSE_OFFSET(1);
 
         parse_ptr->skip_blank(parse_ptr);
-        _get_parse_ptr(parse_ptr, 0, 1, &str);
+        _get_parse_ptr(parse_ptr, 0, 128, &str);
         if (likely(*str != end_ch)) {
             if (parent)
                 json_list_add_tail(&item->list, &parent->value.head);
+            parent = item;
+            parent_ch = end_ch;
             goto next1;
         } else {
             _UPDATE_PARSE_OFFSET(1);
@@ -3599,31 +4733,42 @@ next3:
         item = NULL;
     }
 
-next4:
     if (likely(item_depth >= 0)) {
-        end_ch = (parent->ikey.type == JSON_ARRAY) ? ']' : '}';
-        parse_ptr->skip_blank(parse_ptr);
-        _get_parse_ptr(parse_ptr, 0, 1, &str);
+next4:
+        _get_parse_ptr(parse_ptr, 0, 128, &str);
 
-        if (likely(*str == ',')) {
+        switch (*str) {
+        case ',':
             _UPDATE_PARSE_OFFSET(1);
+            parse_ptr->skip_blank(parse_ptr);
+            _get_parse_ptr(parse_ptr, 0, 128, &str);
 #if !JSON_PARSE_LAST_COMMA
             goto next2;
 #else
-            parse_ptr->skip_blank(parse_ptr);
-            _get_parse_ptr(parse_ptr, 0, 1, &str);
-            if (*str != end_ch)
+            if (*str != parent_ch)
                 goto next2;
+            FALLTHROUGH_ATTR;
 #endif
-        }
-        if (likely(*str == end_ch)) {
-            _UPDATE_PARSE_OFFSET(1);
-            if (likely(item_depth > 0)) {
-                parent = item_array[--item_depth];
+        case ']': case '}':
+            if (likely(*str == parent_ch)) {
+                _UPDATE_PARSE_OFFSET(1);
+                if (likely(item_depth > 0)) {
+                    parent = item_array[--item_depth];
+                    parent_ch = (parent->ikey.type == JSON_ARRAY) ? ']' : '}';
+                    retry = true;
+                    goto next4;
+                } else {
+                    break;
+                }
+            }
+            FALLTHROUGH_ATTR;
+        default:
+            if (likely(retry)) {
+                parse_ptr->skip_blank(parse_ptr);
+                retry = false;
                 goto next4;
             }
-        } else {
-            JsonPareseErr("invalid object or array!");
+            JsonParseErr(parse_ptr, 0, "invalid object or array!");
             goto err;
         }
     }
@@ -3663,101 +4808,129 @@ err:
 }
 
 #if JSON_PARSE_SKIP_COMMENT
-static bool _skip_comment_rapid(json_parse_t *parse_ptr, int *pcnt)
+static bool _skip_comment_rapid(const unsigned char *str, uint32_t *cnt)
 {
-    char *str = parse_ptr->str + parse_ptr->offset + *pcnt;
-    int cnt = 0;
+    const unsigned char *bak = str;
 
     switch (*(str + 1)) {
     case '/':
         str += 2;
-        *pcnt += 2;
         while (1) {
             switch (*str) {
             case '\n':
                 ++str;
-                ++*pcnt;
-                goto next;
+                *cnt = (uint32_t)(str - bak);
+                return false;
             case '\0':
-                goto end;
+                *cnt = (uint32_t)(str - bak);
+                return true;
             default:
                 ++str;
-                ++*pcnt;
                 break;
             }
         }
         break;
     case '*':
-        cnt = 2;
         str += 2;
         while (1) {
             switch (*str) {
             case '*':
                 if (*(str + 1) == '/') {
                     str += 2;
-                    cnt += 2;
-                    *pcnt += cnt;
-                    goto next;
+                    *cnt = (uint32_t)(str - bak);
+                    return false;
                 } else {
                     ++str;
-                    ++cnt;
                 }
                 break;
             case '\0':
-                goto end;
+                return true;
             default:
                 ++str;
-                ++cnt;
                 break;
             }
         }
         break;
     default:
-        goto end;
+        return true;
     }
-next:
-    return false;
-end:
-    return true;
-
 }
 #endif
 
-static inline void _skip_blank_rapid(json_parse_t *parse_ptr)
+static inline uint32_t _skip_blank_rapid(const unsigned char *str)
 {
-    unsigned char *str, *bak;
+    const unsigned char *bak = str;
+    uint32_t cnt = 0;
 
 #if JSON_PARSE_SKIP_COMMENT
-next:
+    while (1)
 #endif
-    str = (unsigned char *)(parse_ptr->str + parse_ptr->offset);
-    bak = str;
-    while (1) {
-        if (IS_BLANK(*str)) ++str; else break;
+    {
 #if JSON_MANUAL_LOOP_UNFOLD
-        if (IS_BLANK(*str)) ++str; else break;
-        if (IS_BLANK(*str)) ++str; else break;
-        if (IS_BLANK(*str)) ++str; else break;
-        if (IS_BLANK(*str)) ++str; else break;
-        if (IS_BLANK(*str)) ++str; else break;
-        if (IS_BLANK(*str)) ++str; else break;
-        if (IS_BLANK(*str)) ++str; else break;
+        while (1) {
+            if (!IS_BLANK(str[0])) { str += 0; break; }
+            if (!IS_BLANK(str[1])) { str += 1; break; }
+            if (!IS_BLANK(str[2])) { str += 2; break; }
+            if (!IS_BLANK(str[3])) { str += 3; break; }
+            if (!IS_BLANK(str[4])) { str += 4; break; }
+            if (!IS_BLANK(str[5])) { str += 5; break; }
+            if (!IS_BLANK(str[6])) { str += 6; break; }
+            if (!IS_BLANK(str[7])) { str += 7; break; }
+            str += 8;
+        }
+#else
+        while (IS_BLANK(str[0]) && IS_BLANK(str[1]))
+            str += 2;
+        if (IS_BLANK(*str)) ++str;
 #endif
-    }
-
-    _UPDATE_PARSE_OFFSET(str - bak);
+        cnt = (uint32_t)(str - bak);
 
 #if JSON_PARSE_SKIP_COMMENT
-    if (unlikely(*str == '/')) {
-        int cnt = 0;
-        if (!_skip_comment_rapid(parse_ptr, &cnt)) {
-            _UPDATE_PARSE_OFFSET(cnt);
-            goto next;
+        if (unlikely(*str == '/')) {
+            uint32_t count = 0;
+            if (!_skip_comment_rapid(str, &count)) {
+                str += count;
+                continue;
+            }
+            cnt += count;
         }
-        _UPDATE_PARSE_OFFSET(cnt);
-    }
+        break;
 #endif
+    }
+    return cnt;
 }
+
+static inline void _skip_str_blank(json_parse_t *parse_ptr)
+{
+    const unsigned char *str = (const unsigned char *)(parse_ptr->str + parse_ptr->offset);
+    _UPDATE_PARSE_OFFSET(_skip_blank_rapid(str));
+}
+
+#if JSON_PARSE_SKIP_COMMENT
+#define _skip_small_blank_rapid _skip_blank_rapid
+#define _skip_str_small_blank   _skip_str_blank
+#else
+static inline uint32_t _skip_small_blank_rapid(const unsigned char *str)
+{
+    if (!IS_BLANK(str[0]))
+        return 0;
+    else if (!IS_BLANK(str[1]))
+        return 1;
+    else
+        return _skip_blank_rapid(str + 1) + 1;
+}
+
+static inline void _skip_str_small_blank(json_parse_t *parse_ptr)
+{
+    const unsigned char *str = (const unsigned char *)(parse_ptr->str + parse_ptr->offset);
+    if (!IS_BLANK(str[0]))
+        ;
+    else if (!IS_BLANK(str[1]))
+        _UPDATE_PARSE_OFFSET(1);
+    else
+        _UPDATE_PARSE_OFFSET(_skip_blank_rapid(str + 1) + 1);
+}
+#endif
 
 static int _json_parse_string_rapid(json_parse_t *parse_ptr,
     int poffset, char end_ch UNUSED_END_CH, char **ppstr,
@@ -3824,8 +4997,8 @@ next:
         memcpy(ptr, bak, len);
         ptr[len] = '\0';
     } else {
-        if (unlikely((len = _parse_strcpy(ptr, bak, len)) < 0)) {
-            JsonErr("_parse_strcpy failed!\n");
+        if (unlikely((len = json_escaped_to_str(ptr, bak, len)) < 0)) {
+            JsonErr("json_escaped_to_str failed!\n");
             if (parse_ptr->mem == &s_invalid_json_mem)
                 json_free(ptr);
             goto err;
@@ -3838,7 +5011,7 @@ next:
     *ppstr = ptr;
     return len;
 err:
-    JsonPareseErr("parse string failed!");
+    JsonParseErr(parse_ptr, 0, "parse string failed!");
     return -1;
 }
 
@@ -3862,20 +5035,71 @@ static int _json_parse_string_reuse(json_parse_t *parse_ptr,
     str += poffset;
 
     while (1) {
+#if JSON_MANUAL_LOOP_UNFOLD
+        const unsigned char *s = (const unsigned char *)str;
+        while (1) {
+            if (unlikely(_is_special_char(s[0]))) {         break; }
+            if (unlikely(_is_special_char(s[1]))) { s += 1; break; }
+            if (unlikely(_is_special_char(s[2]))) { s += 2; break; }
+            if (unlikely(_is_special_char(s[3]))) { s += 3; break; }
+            if (unlikely(_is_special_char(s[4]))) { s += 4; break; }
+            if (unlikely(_is_special_char(s[5]))) { s += 5; break; }
+            if (unlikely(_is_special_char(s[6]))) { s += 6; break; }
+            if (unlikely(_is_special_char(s[7]))) { s += 7; break; }
+            s += 8;
+        }
+        str = (char *)s;
+        c = *str++;
+#else
         while (1) {
             c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-#if JSON_MANUAL_LOOP_UNFOLD
-            c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-            c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-            c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-            c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-            c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-            c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-            c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-#endif
         }
+#endif
 
         switch (c) {
+        case '\\':
+            if (last) {
+                size = (int)(str - last - 1);
+                memmove(ptr, last, size);
+            } else {
+                size = (int)(str - bak - 1);
+            }
+            ptr += size;
+            escaped = 1;
+
+            switch ((*str++)) {
+            case 'b' : *ptr++ = '\b'; break;
+            case 'f' : *ptr++ = '\f'; break;
+            case 'n' : *ptr++ = '\n'; break;
+            case 'r' : *ptr++ = '\r'; break;
+            case 't' : *ptr++ = '\t'; break;
+            case 'v' : *ptr++ = '\v'; break;
+            case '\"': *ptr++ = '\"'; break;
+            case '\'': *ptr++ = '\''; break;
+            case '\\': *ptr++ = '\\'; break;
+            case '/' : *ptr++ = '/' ; break;
+#if JSON_PARSE_SPECIAL_CHAR
+            case '\r': if (*str == '\n') ++str; break;
+            case '\n': break;
+#endif
+            case 'u' :
+                str -= 2;
+                if (unlikely((seq_len = utf16_literal_to_utf8((unsigned char*)str,
+                    (unsigned char*)end, (unsigned char**)&ptr)) == 0)) {
+                    JsonErr("invalid utf16 code(\\u%c)!\n", str[2]);
+                    goto err;
+                }
+                str += seq_len;
+                break;
+
+            default :
+                JsonErr("invalid escape character(\\%c)!\n", *(str - 1));
+                goto err;
+            }
+
+            last = str;
+            break;
+
         case '\"':
 #if JSON_PARSE_SPECIAL_QUOTES
         case '\'':
@@ -3905,48 +5129,6 @@ static int _json_parse_string_reuse(json_parse_t *parse_ptr,
 
         case '\0':
             goto err;
-        case '\\':
-            if (last) {
-                size = (int)(str - last - 1);
-                memmove(ptr, last, size);
-            } else {
-                size = (int)(str - bak - 1);
-            }
-            ptr += size;
-            escaped = 1;
-
-            switch ((*str++)) {
-            case 'b' : *ptr++ = '\b'; break;
-            case 'f' : *ptr++ = '\f'; break;
-            case 'n' : *ptr++ = '\n'; break;
-            case 'r' : *ptr++ = '\r'; break;
-            case 't' : *ptr++ = '\t'; break;
-            case 'v' : *ptr++ = '\v'; break;
-            case '\"': *ptr++ = '\"'; break;
-            case '\'': *ptr++ = '\''; break;
-            case '\\': *ptr++ = '\\'; break;
-            case '/' : *ptr++ = '/' ; break;
-#if JSON_PARSE_SPECIAL_CHAR
-            case '\r': if (*str == '\n') ++str; break;
-            case '\n': break;
-#endif
-            case 'u' :
-                str -= 2;
-                if (unlikely((seq_len = utf16_literal_to_utf8((unsigned char*)str,
-                                (unsigned char*)end, (unsigned char**)&ptr)) == 0)) {
-                    JsonErr("invalid utf16 code(\\u%c)!\n", str[2]);
-                    goto err;
-                }
-                str += seq_len;
-                break;
-
-            default :
-                JsonErr("invalid escape character(\\%c)!\n", *(str - 1));
-                goto err;
-            }
-
-            last = str;
-            break;
         default:
 #if !JSON_PARSE_SPECIAL_CHAR
             /* case '\b': case '\f': case '\n': case '\r': case '\t': case '\v': */
@@ -3961,13 +5143,13 @@ static int _json_parse_string_reuse(json_parse_t *parse_ptr,
 err:
     *ppstr = NULL;
     memset(pinfo, 0, sizeof(*pinfo));
-    JsonPareseErr("parse string failed!");
+    JsonParseErr(parse_ptr, 0, "parse string failed!");
     return -1;
 }
 
 INLINE_ATTR
-static inline int _json_parse_string_quick_stage(json_parse_t *parse_ptr,
-    char end_ch UNUSED_END_CH, char **ppstr, json_strinfo_t *pinfo, json_mem_mgr_t *mgr)
+static inline int _json_parse_string_quick(json_parse_t *parse_ptr,
+    char end_ch, char **ppstr, json_strinfo_t *pinfo, json_mem_mgr_t *mgr)
 {
     char *str = NULL, *bak = NULL, *ptr= NULL;
     char c = '\0';
@@ -3978,50 +5160,49 @@ static inline int _json_parse_string_quick_stage(json_parse_t *parse_ptr,
     str = parse_ptr->str + parse_ptr->offset;
     bak = str;
 
+#if JSON_MANUAL_LOOP_UNFOLD
+    const unsigned char *s = (const unsigned char *)str;
+    while (1) {
+        if (unlikely(_is_special_char(s[0]))) {         break; }
+        if (unlikely(_is_special_char(s[1]))) { s += 1; break; }
+        if (unlikely(_is_special_char(s[2]))) { s += 2; break; }
+        if (unlikely(_is_special_char(s[3]))) { s += 3; break; }
+        if (unlikely(_is_special_char(s[4]))) { s += 4; break; }
+        if (unlikely(_is_special_char(s[5]))) { s += 5; break; }
+        if (unlikely(_is_special_char(s[6]))) { s += 6; break; }
+        if (unlikely(_is_special_char(s[7]))) { s += 7; break; }
+        s += 8;
+    }
+    str = (char *)s;
+    c = *str++;
+#else
     while (1) {
         c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-#if JSON_MANUAL_LOOP_UNFOLD
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-#endif
     }
+#endif
 
     int len = (int)(str - bak - 1);
-    switch (c) {
-    case '\"':
-#if JSON_PARSE_SPECIAL_QUOTES
-    case '\'':
-    case ':':
-        if (c == end_ch)
-#endif
-        {
-            if (parse_ptr->reuse_flag) {
-                ptr = bak;
-            } else {
-                if (unlikely((ptr = (char *)_parse_alloc(parse_ptr, len + 1, mgr)) == NULL)) {
-                    JsonErr("malloc failed!\n");
-                    return 0; // fail
-                }
-                memcpy(ptr, bak, len);
+    if (likely(c == end_ch))
+    {
+        if (parse_ptr->reuse_flag) {
+            ptr = bak;
+        } else {
+            if (unlikely((ptr = (char *)_parse_alloc(parse_ptr, len + 1, mgr)) == NULL)) {
+                JsonErr("malloc failed!\n");
+                return 0; // fail
             }
-
-            ptr[len] = '\0';
-            *ppstr = ptr;
-            pinfo->escaped = 0;
-            pinfo->len = len;
-            _UPDATE_PARSE_OFFSET(len);
+            memcpy(ptr, bak, len);
         }
-        break;
-    default:
-        break;
+
+        ptr[len] = '\0';
+        *ppstr = ptr;
+        pinfo->escaped = 0;
+        pinfo->len = len;
+        _UPDATE_PARSE_OFFSET(len);
+        return len;
     }
 
-    return len;
+    return parse_ptr->parse_string(parse_ptr, len, end_ch, ppstr, pinfo, mgr);
 }
 
 static int _json_parse_value_rapid(json_parse_t *parse_ptr, json_object **root)
@@ -4031,10 +5212,12 @@ static int _json_parse_value_rapid(json_parse_t *parse_ptr, json_object **root)
     json_object *item = NULL, *parent = NULL;
     json_string_t jkey = {0};
     char *str = NULL, *bak = NULL;
-    char end_ch = '\0';
-    int poffset = 0, item_depth = -1, item_total = JSON_ITEM_NUM_PLUS_DEF;
+    char end_ch = '\0', parent_ch = '\0';
+    int item_depth = -1, item_total = JSON_ITEM_NUM_PLUS_DEF;
+    bool retry = true;
 
     item_array[0] = NULL;
+    str = parse_ptr->str + parse_ptr->offset;
     goto next3;
 
 next1:
@@ -4048,15 +5231,12 @@ next1:
         }
     }
     item_array[++item_depth] = item;
-    parent = item;
     item = NULL;
     *root = *item_array;
 
 next2:
     if (parent->ikey.type == JSON_ARRAY)
         goto next3;
-    _skip_blank_rapid(parse_ptr);
-    str = parse_ptr->str + parse_ptr->offset;
 
     switch (*str) {
     case '\"':
@@ -4065,7 +5245,7 @@ next2:
 #endif
         if (unlikely(str[1] == str[0])) {
 #if !JSON_PARSE_EMPTY_KEY
-            JsonPareseErr("key is empty!");
+            JsonParseErr(parse_ptr, 0, "key is empty!");
             goto err;
 #else
             _UPDATE_PARSE_OFFSET(2);
@@ -4073,38 +5253,40 @@ next2:
         } else {
             end_ch = *str;
             _UPDATE_PARSE_OFFSET(1);
-            poffset = _json_parse_string_quick_stage(parse_ptr, end_ch,
-                &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr);
-            if (unlikely(!jkey.str && parse_ptr->parse_string(parse_ptr, poffset,
-                end_ch, &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr) < 0)) {
+            if (unlikely(_json_parse_string_quick(parse_ptr, end_ch,
+                &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr) < 0)) {
                 goto err;
             }
             _UPDATE_PARSE_OFFSET(1);
         }
-        _skip_blank_rapid(parse_ptr);
+
         str = parse_ptr->str + parse_ptr->offset;
         if (unlikely(*str != ':')) {
-            JsonPareseErr("key is not before ':'");
-            goto err;
+            _skip_str_small_blank(parse_ptr);
+            str = parse_ptr->str + parse_ptr->offset;
+            if (unlikely(*str != ':')) {
+                JsonParseErr(parse_ptr, 0, "key is not before ':'");
+                goto err;
+            }
         }
         _UPDATE_PARSE_OFFSET(1);
+        _skip_str_small_blank(parse_ptr);
+        str = parse_ptr->str + parse_ptr->offset;
         break;
 
     default:
 #if JSON_PARSE_SPECIAL_QUOTES
         if (unlikely(*str == ':')) {
 #if !JSON_PARSE_EMPTY_KEY
-            JsonPareseErr("key is empty!");
+            JsonParseErr(parse_ptr, 0, "key is empty!");
             goto err;
 #else
             _UPDATE_PARSE_OFFSET(1);
 #endif
         } else {
             end_ch = ':';
-            poffset = _json_parse_string_quick_stage(parse_ptr, end_ch,
-                &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr);
-            if (unlikely(!jkey.str && parse_ptr->parse_string(parse_ptr, poffset,
-                end_ch, &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr) < 0)) {
+            if (unlikely(_json_parse_string_quick(parse_ptr, end_ch,
+                &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr) < 0)) {
                 goto err;
             }
             _UPDATE_PARSE_OFFSET(1);
@@ -4113,14 +5295,17 @@ next2:
                 --jkey.info.len;
             jkey.str[jkey.info.len] = '\0';
         }
+        _skip_str_small_blank(parse_ptr);
+        str = parse_ptr->str + parse_ptr->offset;
         break;
 #else
-        JsonPareseErr("key is not started with quotes!");
+        JsonParseErr(parse_ptr, 0, "key is not started with quotes!");
         goto err;
 #endif
     }
 
 next3:
+    retry = true;
     if (unlikely((item = (json_object *)_parse_alloc(parse_ptr, sizeof(json_object), &parse_ptr->mem->obj_mgr)) == NULL)) {
         JsonErr("malloc failed!\n");
         goto err;
@@ -4129,9 +5314,6 @@ next3:
     item->key = jkey.str;
     item->ikey = jkey.info;
     memset(&jkey, 0, sizeof(json_string_t));
-
-    _skip_blank_rapid(parse_ptr);
-    str = parse_ptr->str + parse_ptr->offset;
 
     switch (*str) {
     case '\"':
@@ -4146,10 +5328,8 @@ next3:
         } else {
             end_ch = *str;
             _UPDATE_PARSE_OFFSET(1);
-            poffset = _json_parse_string_quick_stage(parse_ptr, end_ch,
-                &item->value.vstr, &item->istr, &parse_ptr->mem->str_mgr);
-            if (unlikely(!item->value.vstr && parse_ptr->parse_string(parse_ptr, poffset,
-                end_ch, &item->value.vstr, &item->istr, &parse_ptr->mem->str_mgr) < 0)) {
+            if (unlikely(_json_parse_string_quick(parse_ptr, end_ch,
+                &item->value.vstr, &item->istr, &parse_ptr->mem->str_mgr) < 0)) {
                 goto err;
             }
             _UPDATE_PARSE_OFFSET(1);
@@ -4183,7 +5363,7 @@ next3:
     case '5': case '6': case '7': case '8': case '9':
         bak = str;
         if (unlikely((item->ikey.type = _json_parse_number((const char **)&str, &item->value.vnum)) == JSON_NULL)) {
-            JsonPareseErr("Not number!");
+            JsonParseErr(parse_ptr, 0, "Not number!");
             goto err;
         }
         _UPDATE_PARSE_OFFSET(str - bak);
@@ -4195,11 +5375,13 @@ next3:
         INIT_JSON_LIST_HEAD(&item->value.head);
         _UPDATE_PARSE_OFFSET(1);
 
-        _skip_blank_rapid(parse_ptr);
+        _skip_str_blank(parse_ptr);
         str = parse_ptr->str + parse_ptr->offset;
         if (likely(*str != end_ch)) {
             if (parent)
                 json_list_add_tail(&item->list, &parent->value.head);
+            parent = item;
+            parent_ch = end_ch;
             goto next1;
         } else {
             _UPDATE_PARSE_OFFSET(1);
@@ -4212,7 +5394,7 @@ next3:
             item->value.vnum.vbool = false;
             _UPDATE_PARSE_OFFSET(5);
         } else {
-            JsonPareseErr("invalid next ptr!");
+            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
             goto err;
         }
         break;
@@ -4222,7 +5404,7 @@ next3:
             item->value.vnum.vbool = true;
             _UPDATE_PARSE_OFFSET(4);
         } else {
-            JsonPareseErr("invalid next ptr!");
+            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
             goto err;
         }
         break;
@@ -4241,7 +5423,7 @@ next3:
             break;
         }
 #endif
-        JsonPareseErr("invalid next ptr!");
+        JsonParseErr(parse_ptr, 0, "invalid next ptr!");
         goto err;
 
 #if JSON_PARSE_SPECIAL_DOUBLE
@@ -4251,13 +5433,13 @@ next3:
             item->value.vnum.vlhex = 0x7FF0000000000000;
             _UPDATE_PARSE_OFFSET(3);
         } else {
-            JsonPareseErr("invalid next ptr!");
+            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
             goto err;
         }
         break;
 #endif
     default:
-        JsonPareseErr("invalid next ptr!");
+        JsonParseErr(parse_ptr, 0, "invalid next ptr!");
         goto err;
     }
 
@@ -4266,31 +5448,41 @@ next3:
         item = NULL;
     }
 
-next4:
     if (likely(item_depth >= 0)) {
-        end_ch = (parent->ikey.type == JSON_ARRAY) ? ']' : '}';
-        _skip_blank_rapid(parse_ptr);
+next4:
         str = parse_ptr->str + parse_ptr->offset;
-
-        if (likely(*str == ',')) {
+        switch (*str) {
+        case ',':
             _UPDATE_PARSE_OFFSET(1);
+            _skip_str_blank(parse_ptr);
+            str = parse_ptr->str + parse_ptr->offset;
 #if !JSON_PARSE_LAST_COMMA
             goto next2;
 #else
-            _skip_blank_rapid(parse_ptr);
-            str = parse_ptr->str + parse_ptr->offset;
-            if (*str != end_ch)
+            if (*str != parent_ch)
                 goto next2;
+            FALLTHROUGH_ATTR;
 #endif
-        }
-        if (likely(*str == end_ch)) {
-            _UPDATE_PARSE_OFFSET(1);
-            if (likely(item_depth > 0)) {
-                parent = item_array[--item_depth];
+        case ']': case '}':
+            if (likely(*str == parent_ch)) {
+                _UPDATE_PARSE_OFFSET(1);
+                if (likely(item_depth > 0)) {
+                    parent = item_array[--item_depth];
+                    parent_ch = (parent->ikey.type == JSON_ARRAY) ? ']' : '}';
+                    retry = true;
+                    goto next4;
+                } else {
+                    break;
+                }
+            }
+            FALLTHROUGH_ATTR;
+        default:
+            if (likely(retry)) {
+                _skip_str_blank(parse_ptr);
+                retry = false;
                 goto next4;
             }
-        } else {
-            JsonPareseErr("invalid object or array!");
+            JsonParseErr(parse_ptr, 0, "invalid object or array!");
             goto err;
         }
     }
@@ -4359,7 +5551,7 @@ json_object *json_parse_common(json_parse_choice_t *choice)
         if (choice->mem) {
             parse_val.reuse_flag = choice->reuse_flag;
         }
-        parse_val.skip_blank = _skip_blank_rapid;
+        parse_val.skip_blank = _skip_str_blank;
         if (parse_val.reuse_flag) {
             parse_val.parse_string = _json_parse_string_reuse;
         } else {
@@ -4379,8 +5571,8 @@ json_object *json_parse_common(json_parse_choice_t *choice)
         choice->mem->str_mgr.mem_size = mem_size;
     }
 
-#if !JSON_PARSE_SINGLE_VALUE
     parse_val.skip_blank(&parse_val);
+#if !JSON_PARSE_SINGLE_VALUE
     if (parse_val.str[parse_val.offset] != '{' && parse_val.str[parse_val.offset] != '[') {
         JsonErr("The first object isn't object or array\n");
         goto end;
@@ -4463,8 +5655,8 @@ static inline int _json_sax_parse_string(json_parse_t *parse_ptr,
             JsonErr("malloc failed!\n");
             return -1;
         }
-        if (unlikely((len = _parse_strcpy(ptr, str, len)) < 0)) {
-            JsonErr("_parse_strcpy failed!\n");
+        if (unlikely((len = json_escaped_to_str(ptr, str, len)) < 0)) {
+            JsonErr("json_escaped_to_str failed!\n");
             json_free(ptr);
             goto err;
         }
@@ -4478,7 +5670,7 @@ static inline int _json_sax_parse_string(json_parse_t *parse_ptr,
 
     return len;
 err:
-    JsonPareseErr("parse string failed!");
+    JsonParseErr(parse_ptr, 0, "parse string failed!");
     return -1;
 }
 
@@ -4607,7 +5799,7 @@ next4:
                 goto next4;
             }
         } else {
-            JsonPareseErr("invalid object or array!");
+            JsonParseErr(parse_ptr, 0, "invalid object or array!");
             goto err;
         }
     }
@@ -4655,7 +5847,7 @@ int json_sax_parse_common(json_sax_parse_choice_t *choice)
     } else {
         parse_val.str = choice->str;
         parse_val.size = choice->str_len ? choice->str_len : strlen(choice->str);
-        parse_val.skip_blank = _skip_blank_rapid;
+        parse_val.skip_blank = _skip_str_blank;
     }
     parse_val.parse_string = _json_sax_parse_string;
     parse_val.cb = choice->cb;
@@ -4691,5 +5883,1255 @@ end:
     }
 
     return ret;
+}
+#endif
+
+#if JSON_RAW_APIS_SUPPORT
+
+static rjson_object *_rjson_object_block_realloc(rjson_dom_t *dom,
+    rjson_object **dom_ptr, uint32_t *dom_size)
+{
+#define RJSON_EXTRA_ALLOC_NUM   2
+    dom->size = dom->size * 3 / 2 + RJSON_EXTRA_ALLOC_NUM;
+
+    rjson_object *new_ptr = (rjson_object *)json_realloc(dom->ptr, dom->size * sizeof(rjson_object));
+    if (likely(new_ptr)) {
+        dom->ptr = new_ptr;
+        *dom_ptr = new_ptr;
+        *dom_size = dom->size;
+        return dom->ptr;
+    }
+
+    JsonErr("malloc failed!\n");
+    json_free(dom->ptr);
+    dom->ptr = NULL;
+    dom->offset = 0;
+    return NULL;
+}
+
+static int _rjson_parse_binary(rjson_object *item, const char *str, const char *base, const char *end)
+{
+    const char *bak = str;
+    int32_t len = 0;
+
+    if (unlikely(!(str = (char *)_parse_8_digits(str + 1, &len))))
+        goto err;
+    ++str;
+
+    RJSON_SET2(item, JSON_BINARY, len);
+    item->offset = (uint32_t)(str - base);
+
+    if (str + len + 1 > end) {
+        JsonErr("data is not complete!\n");
+        goto err;
+    }
+    str += len;
+
+    if (*str != '>') {
+        JsonErr("data is not end with '>'!\n");
+        goto err;
+    }
+    ++str;
+    return (int)(str - bak);
+err:
+    return -1;
+}
+
+#if JSON_PARSE_HEX_NUM
+static int _rjson_parse_hex(rjson_object *item, const char *str, const char *base)
+{
+    const char *bak = str;
+    uint32_t len = 0;
+
+    str += 2;
+    while (1) {
+        switch (*str) {
+        case '0': case '1': case '2': case '3': case '4':
+        case '5': case '6': case '7': case '8': case '9':
+        case 'a': case 'b': case 'c': case 'd': case 'e': case 'f':
+        case 'A': case 'B': case 'C': case 'D': case 'E': case 'F':
+            ++str;
+            break;
+        default:
+            len = (uint32_t)(str - bak);
+            if (len == 2) {
+                JsonErr("no digits in hex str!\n");
+                return -1;
+            }
+            RJSON_SET2(item, JSON_RNUM, len);
+            item->offset = (uint32_t)(bak - base);
+            return (int)len;
+        }
+    }
+    return -1;
+}
+#endif
+
+static int _rjson_parse_number(rjson_object *item, const char *str, const char *base)
+{
+    const char *bak = str;
+    const char *s = str;
+    uint32_t len = 0;
+
+    switch (*s) {
+    case '-': case '+':
+        ++s;
+        break;
+    case '0':
+        if (*(s + 1) == 'x' || *(s + 1) == 'X') {
+#if JSON_PARSE_HEX_NUM
+            return _rjson_parse_hex(item, str, base);
+#else
+            JsonErr("HEX can't be parsed in standard json!\n");
+            return -1;
+#endif
+        }
+        break;
+    default:
+        break;
+    }
+
+    /* ---------- Parse integer ---------- */
+    switch (*s) {
+    case '0':
+#if !JSON_PARSE_SPECIAL_NUM
+        if (*(s + 1) == '0') {
+            JsonErr("multiple leading zeros can't be parsed in standard json!\n");
+            return -1;
+        }
+#endif
+        FALLTHROUGH_ATTR;
+    case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
+        ++s;
+#if JSON_MANUAL_LOOP_UNFOLD
+        while (1) {
+            if (!IS_DIGIT(s[0])) {         break; }
+            if (!IS_DIGIT(s[1])) { s += 1; break; }
+            if (!IS_DIGIT(s[2])) { s += 2; break; }
+            if (!IS_DIGIT(s[3])) { s += 3; break; }
+            if (!IS_DIGIT(s[4])) { s += 4; break; }
+            if (!IS_DIGIT(s[5])) { s += 5; break; }
+            if (!IS_DIGIT(s[6])) { s += 6; break; }
+            if (!IS_DIGIT(s[7])) { s += 7; break; }
+            s += 8;
+        }
+#else
+        while (IS_DIGIT(*s)) ++s;
+#endif
+        break;
+#if !JSON_PARSE_SPECIAL_NUM
+    case '.':
+        JsonErr("multiple leading zeros can't be parsed in standard json!\n");
+        return -1;
+#endif
+    default:
+        JsonErr("not a number str!\n");
+        return -1;
+    }
+
+    /* ---------- Parse decimal ---------- */
+    switch (*s) {
+    case '.':
+        ++s;
+#if !JSON_PARSE_SPECIAL_NUM
+        if (unlikely(!IS_DIGIT(*s))) {
+            JsonErr("no digit fraction can't be parsed in standard json!\n");
+            return -1;
+        }
+#endif
+#if JSON_MANUAL_LOOP_UNFOLD
+        while (1) {
+            if (!IS_DIGIT(s[0])) {         break; }
+            if (!IS_DIGIT(s[1])) { s += 1; break; }
+            if (!IS_DIGIT(s[2])) { s += 2; break; }
+            if (!IS_DIGIT(s[3])) { s += 3; break; }
+            if (!IS_DIGIT(s[4])) { s += 4; break; }
+            if (!IS_DIGIT(s[5])) { s += 5; break; }
+            if (!IS_DIGIT(s[6])) { s += 6; break; }
+            if (!IS_DIGIT(s[7])) { s += 7; break; }
+            s += 8;
+        }
+#else
+        while (IS_DIGIT(*s)) ++s;
+#endif
+        break;
+    case 'e': case 'E':
+        break;
+    default:
+        goto end;
+    }
+
+    /* ---------- Parse exponent ---------- */
+    if (*s == 'e' || *s == 'E') {
+        ++s;
+        if (*s == '-' || *s == '+')
+            ++s;
+        if (unlikely(!IS_DIGIT(*s))) {
+            JsonErr("no exponent fraction can't be parsed in standard json!\n");
+            return -1;
+        }
+#if JSON_MANUAL_LOOP_UNFOLD
+        while (1) {
+            if (!IS_DIGIT(s[0])) {         break; }
+            if (!IS_DIGIT(s[1])) { s += 1; break; }
+            if (!IS_DIGIT(s[2])) { s += 2; break; }
+            if (!IS_DIGIT(s[3])) { s += 3; break; }
+            s += 4;
+        }
+#else
+        while (IS_DIGIT(*s)) ++s;
+#endif
+    }
+
+end:
+    len = (uint32_t)(s - bak);
+    RJSON_SET2(item, JSON_RNUM, len);
+    item->offset = (uint32_t)(bak - base);
+    return (int)len;
+}
+
+static int _rjson_parse_string(rjson_dom_t *dom UNUSED_END_CH, char end_ch UNUSED_END_CH,
+    rjson_object *item, json_type_t type,
+    const char *str, const char *base, const char *end, int offset)
+{
+    const char *bak = str;
+    char c = '\0';
+    int escaped = 0;
+    uint32_t len = 0;
+#if JSON_PARSE_SPECIAL_QUOTES
+    uint32_t stack_array[JSON_ITEM_NUM_PLUS_DEF];
+    uint32_t *item_array = stack_array;
+    int item_depth = 0, item_total = JSON_ITEM_NUM_PLUS_DEF;
+#endif
+
+    str += offset;
+    while (1) {
+#if JSON_MANUAL_LOOP_UNFOLD
+        const unsigned char *s = (const unsigned char *)str;
+        while (1) {
+            if (unlikely(_is_special_char(s[0]))) {         break; }
+            if (unlikely(_is_special_char(s[1]))) { s += 1; break; }
+            if (unlikely(_is_special_char(s[2]))) { s += 2; break; }
+            if (unlikely(_is_special_char(s[3]))) { s += 3; break; }
+            if (unlikely(_is_special_char(s[4]))) { s += 4; break; }
+            if (unlikely(_is_special_char(s[5]))) { s += 5; break; }
+            if (unlikely(_is_special_char(s[6]))) { s += 6; break; }
+            if (unlikely(_is_special_char(s[7]))) { s += 7; break; }
+            s += 8;
+        }
+        str = (const char *)s;
+        c = *str++;
+#else
+        while (1) {
+            c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
+        }
+#endif
+
+        switch (c) {
+        case '\\':
+            escaped = 1;
+            if (likely(str < end)) {
+                ++str;
+                escaped = 1;
+            } else {
+                JsonErr("last char is slash!\n");
+                goto err;
+            }
+            break;
+
+#if !JSON_PARSE_SPECIAL_QUOTES
+        case '\"':
+            len = (uint32_t)(str - bak - 1);
+            RJSON_SET3(item, type, escaped, len);
+            item->offset = (uint32_t)(bak - base);
+            return (int)len;
+#else
+        case '\"':
+        case '\'':
+        case ':':
+            if (c == end_ch) {
+                len = (uint32_t)(str - bak - 1);
+                if (likely(item_depth == 0)) {
+                    RJSON_SET3(item, type, escaped, len);
+                    item->offset = (uint32_t)(bak - base);
+                    return (int)len;
+                } else {
+                    uint32_t total = len + item_depth;
+                    uint32_t prev = 0, slen = 0;
+                    int i = 0;
+
+                    const char *s = bak;
+                    rjson_mem_t *extra = &dom->mems[1];
+                    char *d = extra->str + extra->offset;
+                    if (unlikely(!extra->str || extra->offset + total + 1 > extra->size)) {
+                        d = _rjson_extra_reserve(dom, total + 1);
+                        if (!d) {
+                            JsonErr("malloc failed!\n");
+                            goto err;
+                        }
+                    }
+
+                    for (i = 0; i < item_depth; ++i) {
+                        slen = item_array[i] - prev;
+                        prev = item_array[i] + 1;
+                        memcpy(d, s, slen);
+                        d += slen;
+                        memcpy(d, "\\\"", 2);
+                        d += 2;
+                        s += slen + 1;
+                    }
+                    slen = len - prev;
+                    memcpy(d, s, slen);
+                    d += slen;
+                    *d = '\0';
+
+                    if (item_array && item_array != stack_array) {
+                        json_free(item_array);
+                    }
+
+                    RJSON_SET4(item, type, 1, 1, total);
+                    item->offset = extra->offset;
+                    extra->offset += total + 1;
+                    return (int)len;
+                }
+            }
+            if (c == '\"') {
+                if (unlikely(item_depth >= item_total)) {
+                    item_total += JSON_ITEM_NUM_PLUS_DEF;
+                    item_array = _rjson_item_array_realloc(item_array, stack_array, item_total);
+                    if (!item_array) {
+                        goto err;
+                    }
+                }
+                item_array[item_depth++] = (uint32_t)(str - bak - 1);
+            }
+            break;
+#endif
+
+        case '\0':
+            goto err;
+        default:
+#if !JSON_PARSE_SPECIAL_CHAR
+            /* case '\b': case '\f': case '\n': case '\r': case '\t': case '\v': */
+            JsonErr("tab and linebreak can't be existed in string in standard json!\n");
+            goto err;
+#else
+            break;
+#endif
+        }
+    }
+
+err:
+#if JSON_PARSE_SPECIAL_QUOTES
+    if (item_array && item_array != stack_array) {
+        json_free(item_array);
+    }
+#endif
+    return -1;
+}
+
+INLINE_ATTR
+static inline int _rjson_parse_string_quick(rjson_dom_t *dom, char end_ch,
+    rjson_object *item, json_type_t type,
+    const char *str, const char *base, const char *end)
+{
+    const char *bak = str;
+    char c = '\0';
+
+#if JSON_MANUAL_LOOP_UNFOLD
+    const unsigned char *s = (const unsigned char *)str;
+    while (1) {
+        if (unlikely(_is_special_char(s[0]))) {         break; }
+        if (unlikely(_is_special_char(s[1]))) { s += 1; break; }
+        if (unlikely(_is_special_char(s[2]))) { s += 2; break; }
+        if (unlikely(_is_special_char(s[3]))) { s += 3; break; }
+        if (unlikely(_is_special_char(s[4]))) { s += 4; break; }
+        if (unlikely(_is_special_char(s[5]))) { s += 5; break; }
+        if (unlikely(_is_special_char(s[6]))) { s += 6; break; }
+        if (unlikely(_is_special_char(s[7]))) { s += 7; break; }
+        s += 8;
+    }
+    str = (const char *)s;
+    c = *str++;
+#else
+    while (1) {
+        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
+    }
+#endif
+
+    int len = (uint32_t)(str - bak - 1);
+    if (likely(c == end_ch)) {
+        RJSON_SET2(item, type, len);
+        item->offset = (uint32_t)(bak - base);
+        return len;
+    }
+
+    return _rjson_parse_string(dom, end_ch, item, type, bak, base, end, len);
+}
+
+static int _rjson_parse_value(rjson_dom_t *dom)
+{
+    rjson_object *dom_ptr = dom->ptr;
+    uint32_t dom_size = dom->size;
+    uint32_t dom_offset = 0;
+
+    rjson_mem_t *orig = &dom->mems[0];
+    const char *base = orig->str;
+    const char *str = orig->str + orig->offset;
+    const char *end = orig->str + orig->size;
+
+    uint32_t stack_array[JSON_ITEM_NUM_PLUS_DEF];
+    uint32_t *item_array = stack_array;
+    rjson_object *item = NULL, *parent = NULL;
+    uint32_t item_offset = 0, parent_offset = 0;
+    char end_ch = '\0', parent_ch = '\0';
+    int item_depth = -1, item_total = JSON_ITEM_NUM_PLUS_DEF;
+    int len = 0, count = 0;
+    json_type_t type = JSON_NULL, parent_type = JSON_NULL;
+    bool retry = true;
+
+    goto next3;
+next1:
+    if (unlikely(item_depth >= item_total - 1)) {
+        item_total += JSON_ITEM_NUM_PLUS_DEF;
+        item_array = _rjson_item_array_realloc(item_array, stack_array, item_total);
+        if (!item_array) {
+            goto err;
+        }
+    }
+
+    item_array[++item_depth] = item_offset;
+
+next2:
+    if (unlikely(dom_offset + RJSON_EXTRA_ALLOC_NUM >= dom_size)) {
+        if (_rjson_object_block_realloc(dom, &dom_ptr, &dom_size) == NULL) {
+            goto err;
+        }
+        parent = dom_ptr + parent_offset;
+    }
+    if (parent_type == JSON_ARRAY)
+        goto next3;
+
+    item_offset = dom_offset++;
+    item = dom_ptr + item_offset;
+
+    switch (*str) {
+    case '\"':
+#if JSON_PARSE_SPECIAL_QUOTES
+    case '\'':
+#endif
+        if (unlikely(str[1] == str[0])) {
+#if !JSON_PARSE_EMPTY_KEY
+            JsonParseErr(orig, str - base, "key is empty!");
+            goto err;
+#else
+            RJSON_SET2(item, JSON_KEY, 0);
+            item->offset = 0;
+            str += 2;
+#endif
+        } else {
+            end_ch = *str;
+            str += 1;
+            len = _rjson_parse_string_quick(dom, end_ch, item, JSON_KEY, str, base, end);
+            if (unlikely(len < 0)) {
+                JsonParseErr(orig, str - base, "parse string failed!");
+                goto err;
+            }
+            str += len + 1;
+        }
+        if (unlikely(*str != ':')) {
+            str += _skip_small_blank_rapid((const unsigned char *)str);
+            if (unlikely(*str != ':')) {
+                JsonParseErr(orig, str - base, "key is not before ':'");
+                goto err;
+            }
+        }
+        str += 1;
+        str += _skip_small_blank_rapid((const unsigned char *)str);
+        break;
+
+    default:
+#if JSON_PARSE_SPECIAL_QUOTES
+        if (unlikely(*str == ':')) {
+#if !JSON_PARSE_EMPTY_KEY
+            JsonParseErr(orig, str - base, "key is empty!");
+            goto err;
+#else
+            RJSON_SET2(item, JSON_KEY, 0);
+            item->offset = 0;
+            str += 1;
+#endif
+        } else {
+            uint32_t ken_len = 0;
+            const char *kstr = NULL;
+            end_ch = ':';
+            len = _rjson_parse_string_quick(dom, end_ch, item, JSON_KEY, str, base, end);
+            if (unlikely(len < 0)) {
+                JsonParseErr(orig, str - base, "parse string failed!");
+                goto err;
+            }
+            str += len + 1;
+
+            ken_len = RJSON_VALUE_GET(item);
+            kstr = dom->mems[RJSON_PROVIDED_GET(item)].str;
+            while (IS_BLANK((unsigned char)kstr[item->offset + ken_len - 1]))
+                --ken_len;
+            RJSON_VALUE_SET(item, ken_len);
+        }
+        str += _skip_small_blank_rapid((const unsigned char *)str);
+        break;
+#else
+        JsonParseErr(orig, str - base, "key is not started with quotes!");
+        goto err;
+#endif
+    }
+
+next3:
+    retry = true;
+    ++count;
+    item_offset = dom_offset++;
+    item = dom_ptr + item_offset;
+
+    switch (*str) {
+    case '\"':
+#if JSON_PARSE_SPECIAL_QUOTES
+    case '\'':
+#endif
+        if (unlikely(str[1] == str[0])) {
+            RJSON_SET2(item, JSON_STRING, 0);
+            item->offset = 0;
+            str += 2;
+        } else {
+            end_ch = *str;
+            str += 1;
+            len = _rjson_parse_string_quick(dom, end_ch, item, JSON_STRING, str, base, end);
+            if (unlikely(len < 0)) {
+                JsonParseErr(orig, str - base, "parse string failed!");
+                goto err;
+            }
+            str += len + 1;
+        }
+        break;
+
+     case '<':
+        len = _rjson_parse_binary(item, str, base, end);
+        if (unlikely(len < 0)) {
+            goto err;
+        }
+        str += len;
+        break;
+
+#if JSON_PARSE_SPECIAL_NUM
+    case '+':
+#endif
+    case '-':
+#if JSON_PARSE_SPECIAL_DOUBLE
+        if (strncmp("inf", str + 1, 3) == 0) {
+            RJSON_SET3(item, JSON_RNUM, 1, *str == '-' ? JNUM_NINF : JNUM_INF);
+            str += 4;
+            break;
+        }
+        FALLTHROUGH_ATTR;
+#endif
+#if JSON_PARSE_SPECIAL_NUM
+    case '.':
+#endif
+    case '0': case '1': case '2': case '3': case '4':
+    case '5': case '6': case '7': case '8': case '9':
+        len = _rjson_parse_number(item, str, base);
+        if (unlikely(len < 0)) {
+            goto err;
+        }
+        str += len;
+        break;
+
+    case '[': case '{':
+        type = (*str == '[') ? JSON_ARRAY : JSON_OBJECT;
+        RJSON_SET2(item, type, 0);
+
+        str += 1;
+        str += _skip_blank_rapid((const unsigned char *)str);
+        end_ch = type == JSON_ARRAY ? ']' : '}';
+        if (likely(*str != end_ch)) {
+            if (item_depth >= 0) {
+                RJSON_VALUE_SET(parent, count);
+            }
+            count = 0;
+            parent_offset = item_offset;
+            parent = item;
+            parent_type = type;
+            parent_ch = end_ch;
+            goto next1;
+        } else {
+            str += 1;
+            item->offset = dom_offset;
+        }
+        break;
+
+    case 'f':
+        if (likely(end - str >= 5 && memcmp("false", str, 5) == 0)) {
+            RJSON_SET2(item, JSON_BOOL, false);
+            str += 5;
+        } else {
+            JsonParseErr(orig, str - base, "invalid next ptr!");
+            goto err;
+        }
+        break;
+    case 't':
+        if (likely(end - str >= 4 && memcmp("true", str, 4) == 0)) {
+            RJSON_SET2(item, JSON_BOOL, true);
+            str += 4;
+        } else {
+            JsonParseErr(orig, str - base, "invalid next ptr!");
+            goto err;
+        }
+        break;
+
+    case 'n':
+        if (likely(end - str >= 4 && memcmp("null", str, 4) == 0)) {
+            RJSON_SET2(item, JSON_NULL, 0);
+            str += 4;
+            break;
+        }
+#if JSON_PARSE_SPECIAL_DOUBLE
+        if (likely(end - str >= 3 && memcmp("nan", str, 3) == 0)) {
+            RJSON_SET3(item, JSON_RNUM, 1, JNUM_NAN);
+            str += 3;
+            break;
+        }
+#endif
+        JsonParseErr(orig, str - base, "invalid next ptr!");
+        goto err;
+
+#if JSON_PARSE_SPECIAL_DOUBLE
+    case 'i':
+        if (likely(end - str >= 3 && memcmp("inf", str, 3) == 0)) {
+            RJSON_SET3(item, JSON_RNUM, 1, JNUM_INF);
+            str += 3;
+        } else {
+            JsonParseErr(orig, str - base, "invalid next ptr!");
+            goto err;
+        }
+        break;
+#endif
+    default:
+        JsonParseErr(orig, str - base, "invalid next ptr!");
+        goto err;
+    }
+
+    if (likely(item_depth >= 0)) {
+next4:
+        switch (*str) {
+        case ',' :
+            str += 1;
+            str += _skip_blank_rapid((const unsigned char *)str);
+#if !JSON_PARSE_LAST_COMMA
+            goto next2;
+#else
+            if (likely(*str != parent_ch))
+                goto next2;
+            FALLTHROUGH_ATTR;
+#endif
+        case ']': case '}':
+            if (likely(*str == parent_ch)) {
+                str += 1;
+                RJSON_VALUE_SET(parent, count);
+                parent->offset = dom_offset;
+
+                if (likely(item_depth > 0)) {
+                    parent_offset = item_array[--item_depth];
+                    parent = dom_ptr + parent_offset;
+                    parent_type = (json_type_t)RJSON_TYPE_GET(parent);
+                    parent_ch = (parent_type == JSON_ARRAY) ? ']' : '}';
+                    count = RJSON_VALUE_GET(parent);
+                    retry = true;
+                    goto next4;
+                } else {
+                    break;
+                }
+            }
+            FALLTHROUGH_ATTR;
+        default:
+            if (likely(retry)) {
+                str += _skip_blank_rapid((const unsigned char *)str);
+                retry = false;
+                goto next4;
+            }
+            JsonParseErr(orig, str - base, "invalid object or array!");
+            goto err;
+        }
+    }
+
+    if (item_array && item_array != stack_array) {
+       json_free(item_array);
+    }
+    orig->offset = (uint32_t)(str - base);
+    dom->offset = dom_offset;
+    return 0;
+
+err:
+    if (item_array && item_array != stack_array) {
+       json_free(item_array);
+    }
+    return -1;
+}
+
+rjson_object *rjson_parse_common(rjson_dom_t *dom)
+{
+    if (!dom || !dom->mems[0].str)
+        return NULL;
+
+    rjson_mem_t *orig = &dom->mems[0];
+    if (!orig->size) {
+        orig->size = (uint32_t)strlen(orig->str);
+    }
+    orig->offset = 0;
+
+    if (!dom->size) {
+        dom->size = orig->size / (JSON_PARSE_NUM_DIV_DEF * (sizeof(rjson_object) >> 1)) + RJSON_EXTRA_ALLOC_NUM;
+    }
+    dom->offset = 0;
+    if (!dom->ptr) {
+        if (unlikely((dom->ptr = (rjson_object *)json_malloc(dom->size * sizeof(rjson_object))) == NULL)) {
+            JsonErr("malloc failed!\n");
+            return NULL;
+        }
+    }
+
+    rjson_mem_t *extra = &dom->mems[1];
+    if (!extra->size) {
+        extra->size = JSON_POOL_MEM_SIZE_DEF;
+    }
+    extra->offset = 0;
+    orig->offset += _skip_blank_rapid((const unsigned char *)(orig->str + orig->offset));
+#if !JSON_PARSE_SINGLE_VALUE
+    if (orig->str[orig->offset] != '{' && orig->str[orig->offset] != '[') {
+        JsonErr("The first object isn't object or array\n");
+        goto err;
+    }
+#endif
+
+    if (_rjson_parse_value(dom) < 0) {
+        goto err;
+    }
+
+#if !JSON_PARSE_FINISHED_CHAR
+    orig->offset += _skip_blank_rapid((const unsigned char *)(orig->str + orig->offset));
+    if (orig->str[orig->offset]) {
+        JsonErr("Extra trailing characters!\n%s\n", orig->str + orig->offset);
+        goto err;
+    }
+#endif
+
+    return dom->ptr;
+
+err:
+    return NULL;
+}
+
+/**************** rjson_to_mutdom / 坐标索引DOM转可编辑DOM ****************/
+struct rjson_json_item {
+    uint32_t rjson;
+    json_object *json;
+};
+
+static struct rjson_json_item *_rjson_json_item_array_realloc(struct rjson_json_item *item_array, struct rjson_json_item *stack_array, int item_total)
+{
+    if (item_array == stack_array) {
+        item_array = (struct rjson_json_item *)json_malloc(sizeof(struct rjson_json_item) * item_total);
+        if (likely(item_array)) {
+            memcpy(item_array, stack_array, sizeof(struct rjson_json_item) * JSON_ITEM_NUM_PLUS_DEF);
+        } else {
+            JsonErr("malloc failed!\n");
+        }
+    } else {
+        struct rjson_json_item *new_array = (struct rjson_json_item *)json_realloc(item_array, sizeof(struct rjson_json_item) * item_total);
+        if (likely(new_array)) {
+            item_array = new_array;
+        } else {
+            JsonErr("malloc failed!\n");
+            json_free(item_array);
+            item_array = NULL;
+        }
+    }
+
+    return item_array;
+}
+
+static inline void *_rjson_parse_alloc(size_t size, json_mem_mgr_t *mgr)
+{
+    if (!mgr)
+        return json_malloc(size);
+    return pjson_memory_alloc(size, mgr);
+}
+
+static int rjson_to_mutdom_copy(rjson_dom_t *dom, json_object **root, json_mem_t *mem)
+{
+    struct rjson_json_item stack_array[JSON_ITEM_NUM_PLUS_DEF];
+    struct rjson_json_item *item_array = stack_array;
+    int item_depth = -1, item_total = JSON_ITEM_NUM_PLUS_DEF;
+
+    rjson_object *dom_ptr = dom->ptr;
+    uint32_t dom_cnt = 0;
+    int len = 0;
+
+    json_object *item = NULL, *pitem = NULL;
+    rjson_object *key_item = NULL, *val_item = NULL, *parent_item = NULL;
+    char *key_str = NULL, *val_str = NULL,*ptr = NULL;
+    uint32_t key_type = 0, key_escaped = 0, key_value = 0;
+    uint32_t val_type = 0, val_escaped = 0, val_value = 0, val_offset = 0;
+    uint32_t parent = 0, parent_end = 0;
+
+    json_mem_mgr_t *obj_mgr = NULL, *key_mgr = NULL, *str_mgr = NULL;
+    if (mem) {
+        obj_mgr = &mem->obj_mgr;
+        key_mgr = &mem->key_mgr;
+        str_mgr = &mem->str_mgr;
+    }
+
+    while (1) {
+        key_item = dom_ptr + dom_cnt++;
+        key_type = RJSON_TYPE_GET(key_item);
+
+        if (key_type == JSON_KEY) {
+            key_value = RJSON_VALUE_GET(key_item);
+            key_escaped = RJSON_ESCAPED_GET(key_item);
+            key_str = dom->mems[RJSON_PROVIDED_GET(key_item)].str + key_item->offset;
+            val_item = dom_ptr + dom_cnt++;
+            val_type = RJSON_TYPE_GET(val_item);
+        } else {
+            key_value = 0;
+            key_escaped = 0;
+            key_str = NULL;
+            val_item = key_item;
+            val_type = key_type;
+        }
+        val_escaped = RJSON_ESCAPED_GET(val_item);
+        val_value = RJSON_VALUE_GET(val_item);
+        val_offset = val_item->offset;
+        val_str = dom->mems[RJSON_PROVIDED_GET(val_item)].str + val_offset;
+
+        if (unlikely((item = (json_object *)_rjson_parse_alloc(sizeof(json_object), obj_mgr)) == NULL)) {
+            JsonErr("malloc failed!\n");
+            goto err;
+        }
+        memset(item, 0, sizeof(json_object));
+        item->ikey.type = val_type;
+
+        if (key_type == JSON_KEY) {
+            if (likely(key_value)) {
+                if (unlikely((ptr = (char *)_rjson_parse_alloc(key_value + 1, key_mgr)) == NULL)) {
+                    JsonErr("malloc failed!\n");
+                    goto err;
+                }
+
+                if (likely(!key_escaped)) {
+                    item->key = ptr;
+                    item->ikey.len = key_value;
+                    memcpy(ptr, key_str, key_value);
+                    ptr[key_value] = '\0';
+                } else {
+                    item->key = ptr;
+                    len = json_escaped_to_str(ptr, key_str, key_value);
+                    if (unlikely(len < 0)) {
+                        JsonErr("strcpy failed!\n");
+                        goto err;
+                    }
+                    item->ikey.escaped = 1;
+                    item->ikey.len = len;
+                }
+            }
+        }
+
+        switch (val_type) {
+        case JSON_ARRAY:
+        case JSON_OBJECT:
+            INIT_JSON_LIST_HEAD(&item->value.head);
+            if (unlikely(val_offset == dom_cnt)) {
+                break;
+            }
+
+            if (unlikely(item_depth >= item_total - 1)) {
+                item_total += JSON_ITEM_NUM_PLUS_DEF;
+                item_array = _rjson_json_item_array_realloc(item_array, stack_array, item_total);
+                if (!item_array) {
+                    goto err;
+                }
+            }
+
+            ++item_depth;
+            item_array[item_depth].rjson = dom_cnt - 1;
+            item_array[item_depth].json = item;
+
+            if (pitem)
+                json_list_add_tail(&item->list, &pitem->value.head);
+            pitem = item;
+            parent = dom_cnt - 1;
+            parent_end = val_offset;
+            if (!*root) {
+                *root = item;
+            }
+            item = NULL;
+            continue;
+
+        case JSON_STRING:
+            if (likely(val_value)) {
+                if (unlikely((ptr = (char *)_rjson_parse_alloc(val_value + 1, str_mgr)) == NULL)) {
+                    JsonErr("malloc failed!\n");
+                    goto err;
+                }
+                if (likely(!val_escaped)) {
+                    item->value.vstr = ptr;
+                    item->istr.len = val_value;
+                    memcpy(ptr, val_str, val_value);
+                    ptr[val_value] = '\0';
+                } else {
+                    item->value.vstr = ptr;
+                    len = json_escaped_to_str(ptr, val_str, val_value);
+                    if (unlikely(len < 0)) {
+                        JsonErr("strcpy failed!\n");
+                        goto err;
+                    }
+                    item->istr.escaped = 1;
+                    item->istr.len = len;
+                }
+            }
+            break;
+
+        case JSON_BINARY:
+            if (likely(val_value)) {
+                if (unlikely((ptr = (char *)_rjson_parse_alloc(val_value + 1, str_mgr)) == NULL)) {
+                    JsonErr("malloc failed!\n");
+                    goto err;
+                }
+                item->value.vbin = ptr;
+                item->istr.len = val_value;
+                memcpy(ptr, val_str, val_value);
+                ptr[val_value] = '\0';
+            }
+            break;
+
+        case JSON_RNUM:
+            if (likely(!val_escaped)) {
+                json_type_t type;
+                jnum_parse_num(val_str, (jnum_type_t *)&type, (jnum_value_t *)&item->value.vnum);
+                item->ikey.type = type;
+                if (unlikely(type == JSON_NULL)) {
+                    JsonErr("Not number!\n");
+                    goto err;
+                }
+            } else {
+                item->ikey.type = JSON_DOUBLE;
+                switch (val_value) {
+                case JNUM_NAN: item->value.vnum.vlhex = 0x7FF0000000000001; break;
+                case JNUM_INF: item->value.vnum.vlhex = 0x7FF0000000000000; break;
+                case JNUM_NINF: item->value.vnum.vlhex = 0xFFF0000000000000; break;
+                default: goto err;
+                }
+            }
+            break;
+
+        case JSON_BOOL:
+            item->value.vnum.vbool = val_value != 0;
+            break;
+
+        case JSON_NULL:
+            break;
+
+        default:
+            goto err;
+        }
+
+        if (!*root) {
+            *root = item;
+        }
+        if (pitem) {
+            json_list_add_tail(&item->list, &pitem->value.head);
+            item = NULL;
+        }
+
+        if (item_depth >= 0) {
+next:
+            if (dom_cnt == parent_end) {
+                if (item_depth > 0) {
+                    --item_depth;
+                    parent = item_array[item_depth].rjson;
+                    pitem = item_array[item_depth].json;
+                    parent_item = dom_ptr + parent;
+                    parent_end = parent_item->offset;
+                    goto next;
+                } else {
+                    goto end;
+                }
+            }
+        } else {
+            goto end;
+        }
+    }
+
+end:
+    if (item_array && item_array != stack_array) {
+       json_free(item_array);
+    }
+    return 0;
+err:
+    if (!mem) {
+        if (item) {
+            if (item->key) {
+                json_free(item->key);
+            }
+            if (item->ikey.type == JSON_STRING) {
+                if (item->value.vstr) {
+                    json_free(item->value.vstr);
+                }
+            }
+            if (item->ikey.type == JSON_BINARY) {
+                if (item->value.vbin) {
+                    json_free(item->value.vbin);
+                }
+            }
+            json_free(item);
+
+        }
+    }
+    if (item_array && item_array != stack_array) {
+       json_free(item_array);
+    }
+    return -1;
+}
+
+static int rjson_to_mutdom_reuse(rjson_dom_t *dom, json_object **root, json_mem_t *mem)
+{
+    struct rjson_json_item stack_array[JSON_ITEM_NUM_PLUS_DEF];
+    struct rjson_json_item *item_array = stack_array;
+    int item_depth = -1, item_total = JSON_ITEM_NUM_PLUS_DEF;
+
+    rjson_object *dom_ptr = dom->ptr;
+    uint32_t dom_cnt = 0;
+    int len = 0;
+
+    json_object *item = NULL, *pitem = NULL;
+    rjson_object *key_item = NULL, *val_item = NULL, *parent_item = NULL;
+    char *key_str = NULL, *val_str = NULL;
+    uint32_t key_type = 0, key_escaped = 0, key_value = 0;
+    uint32_t val_type = 0, val_escaped = 0, val_value = 0, val_offset = 0;
+    uint32_t parent = 0, parent_end = 0;
+
+    while (1) {
+        key_item = dom_ptr + dom_cnt++;
+        key_type = RJSON_TYPE_GET(key_item);
+
+        if (key_type == JSON_KEY) {
+            key_value = RJSON_VALUE_GET(key_item);
+            key_escaped = RJSON_ESCAPED_GET(key_item);
+            key_str = dom->mems[RJSON_PROVIDED_GET(key_item)].str + key_item->offset;
+            val_item = dom_ptr + dom_cnt++;
+            val_type = RJSON_TYPE_GET(val_item);
+        } else {
+            key_value = 0;
+            key_escaped = 0;
+            key_str = NULL;
+            val_item = key_item;
+            val_type = key_type;
+        }
+        val_escaped = RJSON_ESCAPED_GET(val_item);
+        val_value = RJSON_VALUE_GET(val_item);
+        val_offset = val_item->offset;
+        val_str = dom->mems[RJSON_PROVIDED_GET(val_item)].str + val_offset;
+
+        if (unlikely((item = (json_object *)pjson_memory_alloc(sizeof(json_object), &mem->obj_mgr)) == NULL)) {
+            JsonErr("malloc failed!\n");
+            goto err;
+        }
+        memset(item, 0, sizeof(json_object));
+        item->ikey.type = val_type;
+
+        if (key_type == JSON_KEY) {
+            if (likely(key_value)) {
+                if (likely(!key_escaped)) {
+                    item->key = key_str;
+                    item->ikey.len = key_value;
+                    key_str[key_value] = '\0';
+                } else {
+                    len = json_escaped_mv_str(key_str, key_value);
+                    if (unlikely(len < 0)) {
+                        JsonErr("strmove failed!\n");
+                        goto err;
+                    }
+                    item->key = key_str;
+                    item->ikey.escaped = 1;
+                    item->ikey.len = len;
+                }
+            }
+        }
+
+        switch (val_type) {
+        case JSON_ARRAY:
+        case JSON_OBJECT:
+            INIT_JSON_LIST_HEAD(&item->value.head);
+            if (unlikely(val_offset == dom_cnt)) {
+                break;
+            }
+
+            if (unlikely(item_depth >= item_total - 1)) {
+                item_total += JSON_ITEM_NUM_PLUS_DEF;
+                item_array = _rjson_json_item_array_realloc(item_array, stack_array, item_total);
+                if (!item_array) {
+                    goto err;
+                }
+            }
+
+            ++item_depth;
+            item_array[item_depth].rjson = dom_cnt - 1;
+            item_array[item_depth].json = item;
+
+            if (pitem)
+                json_list_add_tail(&item->list, &pitem->value.head);
+            pitem = item;
+            parent = dom_cnt - 1;
+            parent_end = val_offset;
+            if (!*root) {
+                *root = item;
+            }
+            item = NULL;
+            continue;
+
+        case JSON_STRING:
+            if (likely(val_value)) {
+                if (likely(!val_escaped)) {
+                    item->value.vstr = val_str;
+                    item->istr.len = val_value;
+                    val_str[val_value] = '\0';
+                } else {
+                    len = json_escaped_mv_str(val_str, val_value);
+                    if (unlikely(len < 0)) {
+                        JsonErr("strmove failed!\n");
+                        goto err;
+                    }
+                    item->value.vstr = val_str;
+                    item->istr.escaped = 1;
+                    item->istr.len = len;
+                }
+            }
+            break;
+
+        case JSON_BINARY:
+            if (likely(val_value)) {
+                item->value.vbin = (void *)val_str;
+                item->istr.len = val_value;
+            }
+            break;
+
+        case JSON_RNUM:
+            if (likely(!val_escaped)) {
+                json_type_t type;
+                jnum_parse_num(val_str, (jnum_type_t *)&type, (jnum_value_t *)&item->value.vnum);
+                item->ikey.type = type;
+                if (unlikely(type == JSON_NULL)) {
+                    JsonErr("Not number!\n");
+                    goto err;
+                }
+            } else {
+                item->ikey.type = JSON_DOUBLE;
+                switch (val_value) {
+                case JNUM_NAN: item->value.vnum.vlhex = 0x7FF0000000000001; break;
+                case JNUM_INF: item->value.vnum.vlhex = 0x7FF0000000000000; break;
+                case JNUM_NINF: item->value.vnum.vlhex = 0xFFF0000000000000; break;
+                default: goto err;
+                }
+            }
+            break;
+
+        case JSON_BOOL:
+            item->value.vnum.vbool = val_value != 0;
+            break;
+
+        case JSON_NULL:
+            break;
+
+        default:
+            goto err;
+        }
+
+        if (!*root) {
+            *root = item;
+        }
+        if (pitem) {
+            json_list_add_tail(&item->list, &pitem->value.head);
+            item = NULL;
+        }
+
+        if (item_depth >= 0) {
+next:
+            if (dom_cnt == parent_end) {
+                if (item_depth > 0) {
+                    --item_depth;
+                    parent = item_array[item_depth].rjson;
+                    pitem = item_array[item_depth].json;
+                    parent_item = dom_ptr + parent;
+                    parent_end = parent_item->offset;
+                    goto next;
+                } else {
+                    goto end;
+                }
+            }
+        } else {
+            goto end;
+        }
+    }
+
+end:
+    if (item_array && item_array != stack_array) {
+       json_free(item_array);
+    }
+    return 0;
+err:
+    if (item_array && item_array != stack_array) {
+       json_free(item_array);
+    }
+    return -1;
+}
+
+json_object *rjson_to_mutdom(rjson_dom_t *dom, json_mem_t *mem, bool reuse)
+{
+    int ret = 0;
+    json_object *json = NULL;
+
+    if (unlikely(!dom || !dom->ptr || !dom->offset))
+        return NULL;
+    if (!mem) {
+        ret = rjson_to_mutdom_copy(dom, &json, NULL);
+    } else {
+        rjson_mem_t *orig = &dom->mems[0];
+        if (!mem->valid) {
+            size_t mem_size = 0;
+            pjson_memory_init(mem);
+            mem_size = dom->offset * sizeof(json_object) * 3 >> 2;
+            if (mem_size < JSON_POOL_MEM_SIZE_DEF)
+                mem_size = JSON_POOL_MEM_SIZE_DEF;
+            mem->obj_mgr.mem_size = mem_size;
+
+            mem_size = orig->size / JSON_PARSE_NUM_DIV_DEF;
+            if (mem_size < JSON_POOL_MEM_SIZE_DEF)
+                mem_size = JSON_POOL_MEM_SIZE_DEF;
+            mem->key_mgr.mem_size = mem_size;
+            mem->str_mgr.mem_size = mem_size;
+        }
+        if (!reuse)
+            ret = rjson_to_mutdom_copy(dom, &json, mem);
+        else
+            ret = rjson_to_mutdom_reuse(dom, &json, mem);
+    }
+
+    if (ret < 0) {
+        if (mem) {
+            pjson_memory_free(mem);
+        } else {
+            json_del_object(json);
+        }
+        json = NULL;
+    }
+
+    return json;
 }
 #endif

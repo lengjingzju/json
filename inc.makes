@@ -5,7 +5,7 @@
 # https://github.com/lengjingzju/cbuild-ng #
 ############################################
 
-############# Date: 2026-04-24 #############
+############# Date: 2026-12-22 #############
 
 # The default behavior only includes inc.env.mk and inc.ins.mk.
 # INC_MAKES can be set to a combination of `disenv` `conf` `app` `mod` `disins`.
@@ -253,8 +253,19 @@ export CC CXX CPP AS LD AR RANLIB OBJCOPY STRIP
 
 else # NATIVE_BUILD
 
-undefine ARCH CROSS_COMPILE
-unexport ARCH CROSS_COMPILE
+undefine ARCH
+undefine CROSS_COMPILE
+undefine KERNEL_ARCH
+undefine KERNEL_VER
+undefine KERNEL_SRC
+undefine KERNEL_OUT
+
+unexport ARCH
+unexport CROSS_COMPILE
+unexport KERNEL_ARCH
+unexport KERNEL_VER
+unexport KERNEL_SRC
+unexport KERNEL_OUT
 
 ifeq ($(CC_TOOL),clang)
 CC             := clang
@@ -883,7 +894,11 @@ endif
 
 else # KERNELRELEASE
 
+ifneq ($(NATIVE_BUILD),y)
 KERNEL_SRC     ?= /lib/modules/$(shell uname -r)/build
+else
+KERNEL_SRC     := /lib/modules/$(shell uname -r)/build
+endif
 MOD_PATH       ?= $(shell realpath $(shell pwd))
 
 ifeq ($(MOD_MAKES), )

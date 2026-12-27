@@ -14,8 +14,9 @@
 extern "C" {
 #endif
 
-#define JSON_VERSION                    0x050008
+#define JSON_VERSION                    0x050100
 #define JSON_SAX_APIS_SUPPORT           1
+#define JSON_RAW_APIS_SUPPORT           1
 
 /**************** json object structure / json对象结构 ****************/
 
@@ -52,13 +53,19 @@ typedef enum {
     JSON_STRING,                /* Its value variable is vstr */
     JSON_BINARY,                /* Its value variable is vbin, value format is `<len:data>` */
     JSON_ARRAY,                 /* Its value variable is head */
-    JSON_OBJECT                 /* Its value variable is head */
+    JSON_OBJECT,                /* Its value variable is head */
+
+#if JSON_RAW_APIS_SUPPORT
+    JSON_RNUM = 14,             /* raw number */
+    JSON_KEY = 15               /* key string */
+#endif
 } json_type_t;
 
 /*
  * @brief   the information of json string object value or type-key value
  * @param   type the json object type (json_type_t), it is only valid when used as a key
  * @param   escaped whether the string contains characters that need to be escaped
+ *                  whether the characters in rjson are escaped.
  * @param   alloced whether the string is alloced, it is only valid for SAX APIs
  * @param   len the length of string
  * @note    LJSON uses string with information to accelerate printing.
@@ -66,7 +73,7 @@ typedef enum {
 /*
  * @brief   json对象的键或字符串类型的值的信息
  * @param   type json对象的类型，只在作为json对象的键时才有效
- * @param   escaped 是否含转义字符
+ * @param   escaped 是否含转义字符；rjson中是否含转义后的字符
  * @param   alloced 是否是在堆中分配，只在SAX接口中有效
  * @param   len 字符串长度
  * @note    LJSON使用此结构就知道了字符串长度，可以加快数据处理
@@ -375,6 +382,79 @@ double*         : json_create_double_array                 , \
 json_string_t*  : json_create_string_array                 , \
 json_binary_t*  : json_create_binary_array)(values, count)
 #endif
+
+/*
+ * @brief   Convert an unescaped string to an escaped string
+ * @param   dst [OUT] the buffer to store the escaped string
+ * @param   src [IN] the string before escaping, a character sequence of `len` bytes
+ * @param   len [IN] the length of src, no trailing '\\0' required
+ * @return  the length of the escaped string (without the trailing '\\0')
+ * @note    The safe size of dst is 6 * len + 1 when JSON_PRINT_UTF16_SUPPORT
+ *          is enabled, otherwise 2 * len + 1. dst is NUL-terminated on return.
+ *          `" \ \b \f \n \r \t \v` are escaped with a backslash; control
+ *          characters below ' ' become \\u00XX when UTF16 support is enabled.
+ *          dst and src must not overlap.
+ */
+/*
+ * @brief   把转义前的字符串转换成转义后的字符串
+ * @param   dst [OUT] 存储转义后字符串的缓冲
+ * @param   src [IN] 转义前的字符串，长度为 len 的字符序列
+ * @param   len [IN] src的长度，不要求尾0
+ * @return  转义后字符串的长度(不含尾0)
+ * @note    安全dst的大小开了 JSON_PRINT_UTF16_SUPPORT 是 6 * len + 1；
+ *          否则 2 * len + 1；返回时dst以空字符结尾；
+ *          `" \ \b \f \n \r \t \v` 用反斜杠转义，开启UTF16支持时
+ *          小于 ' ' 的控制字符转成 \\u00XX；dst与src不能重叠
+ */
+int json_str_to_escaped(char *dst, const char *src, uint32_t len);
+
+/*
+ * @brief   Convert an escaped string to an unescaped string
+ * @param   dst [OUT] the buffer to store the unescaped string
+ * @param   str [IN] the escaped string, a character sequence of `len` bytes
+ * @param   len [IN] the length of str, no trailing '\\0' required
+ * @return  -1 on invalid escape, the length of the unescaped string on success
+ *          (without the trailing '\\0')
+ * @note    The safe size of dst is len + 1; dst is NUL-terminated on return.
+ *          It handles \\b \\f \\n \\r \\t \\v \" \' \\ \/, \\uXXXX (including
+ *          surrogate pairs, encoded as UTF-8) and, when
+ *          JSON_PARSE_SPECIAL_CHAR is enabled, a backslash followed by a line
+ *          break. dst and str must not overlap.
+ */
+/*
+ * @brief   把转义后的字符串还原成转义前的字符串
+ * @param   dst [OUT] 存储还原后字符串的缓冲
+ * @param   str [IN] 转义后的字符串，长度为 len 的字符序列
+ * @param   len [IN] str的长度，不要求尾0
+ * @return  转义非法返回-1；成功返回还原后字符串的长度(不含尾0)
+ * @note    安全dst的大小 len + 1；返回时dst以空字符结尾；
+ *          支持 \\b \\f \\n \\r \\t \\v \" \' \\ \/、\\uXXXX
+ *          (含代理对，编码为UTF-8)，开启 JSON_PARSE_SPECIAL_CHAR 时
+ *          还支持反斜杠后换行；dst与str不能重叠
+ */
+int json_escaped_to_str(char *dst, const char *str, uint32_t len);
+
+/*
+ * @brief   Convert an escaped string to an unescaped string in place
+ * @param   str [INOUT] the escaped string, a character sequence of `len` bytes
+ * @param   len [IN] the length of str, no trailing '\\0' required
+ * @return  -1 on invalid escape, the length of the unescaped string on success
+ *          (without the trailing '\\0')
+ * @note    In-place modification, so str must be writable and have room for
+ *          at least len + 1 bytes; str is NUL-terminated on return.
+ *          It uses memmove, so the result only gets shorter, never longer.
+ *          The supported escapes are the same as json_escaped_to_str.
+ */
+/*
+ * @brief   原地还原转义后的字符串
+ * @param   str [INOUT] 转义后的字符串，长度为 len 的字符序列
+ * @param   len [IN] str的长度，不要求尾0
+ * @return  转义非法返回-1；成功返回还原后字符串的长度(不含尾0)
+ * @note    原地修改，str必须可写且至少有 len + 1 字节空间；
+ *          返回时str以空字符结尾；使用memmove，结果只会变短不会变长；
+ *          支持的转义与 json_escaped_to_str 相同
+ */
+int json_escaped_mv_str(char *str, uint32_t len);
 
 /*
  * @brief   Get the information for json string
@@ -1546,6 +1626,652 @@ json_binary_t*  : pjson_add_binary_to_object)(object, jkey, value, mem)
 #define pjson_object_append_array(object, jkey, mem)  pjson_add_array_to_object (object, jkey, mem)
 #define pjson_object_append_object(object, jkey, mem) pjson_add_object_to_object(object, jkey, mem)
 
+/**************** json RAW APIs / RAW 模式接口 ****************/
+
+#if JSON_RAW_APIS_SUPPORT
+
+/*
+ * @note    All string arguments and results of the RAW APIs are the character
+ *          sequence AFTER escaping (except `rjson_set_tape_string`, whose
+ *          argument is the string BEFORE escaping). The sequence in mems[0]
+ *          may have no trailing '\\0'; every edited string in mems[1] ends
+ *          with '\\0'. Interfaces whose argument is scanned to the end
+ *          require a NUL terminator, others use `info.len` explicitly.
+ */
+/*
+ * @note    RAW 模式接口的字符串参数或结果都是转义后的字符串
+ *          （`rjson_set_tape_string` 例外，它的参数是转义前的字符串）；
+ *          mems[0] 中的字符序列可能没有尾0，mems[1] 中每个编辑字符串
+ *          都以空字符结尾；需要扫描到字符串末尾的接口要求参数带尾0，
+ *          其余接口按 info.len 明确长度
+ */
+
+/*
+ * @brief   the flag of a special raw number
+ * @note    When `rjson_object.type` is JSON_RNUM and `escaped` is true,
+ *          `value` is one of the flags instead of a string length.
+ */
+/*
+ * @brief   特殊裸数字的标记
+ * @note    当 `rjson_object.type` 为 JSON_RNUM 且 `escaped` 为 true 时，
+ *          `value` 是下列标记之一，而不是字符串长度
+ */
+enum jnum_flag {
+    JNUM_DIG,   /* normal number / 正常数字 */
+    JNUM_NAN,   /* nan / 非数值 */
+    JNUM_INF,   /* inf / 正无穷 */
+    JNUM_NINF,  /* -inf / 负无穷 */
+};
+
+/*
+ * @brief   the unified 8-byte raw object
+ * @param   type the json object type (json_type_t)
+ * @param   provided 0: the offset refers to the original string; 1: the offset
+ *          refers to the edited string buffer, valid for STRING BINARY RNUM KEY
+ * @param   escaped for STRING KEY: whether the escaped character sequence
+ *          contains backslash escapes; for RNUM: whether `value` is a
+ *          special number (jnum_flag)
+ * @param   value for STRING KEY: the length without the quotes;
+ *          for BINARY: the length of the raw data in `<len:data>`;
+ *          for RNUM: the jnum_flag or the total length according to `escaped`;
+ *          for ARRAY OBJECT: the number of direct child nodes;
+ *          for BOOL: false (0) or true (1)
+ * @param   offset for STRING KEY BINARY RNUM: the string offset decided by `provided`;
+ *          for ARRAY OBJECT: store the end offset of the current type of dom->ptr
+ * @note    The parser never modifies the original string, it only builds
+ *          the coordinate system with these 8-byte objects.
+ */
+/*
+ * @brief   统一成8字节的对象
+ * @param   type json对象类型 (json_type_t)
+ * @param   provided 0: offset 指向原始字符串；1: offset 指向编辑对象值的字符串，
+ *          STRING BINARY RNUM KEY 有效，解析时总取0，修改值取1
+ * @param   escaped STRING KEY 有效，转义后的字符序列是否含反斜杠转义；
+ *          NUM 有效，是否是特殊数值 (jnum_flag)
+ * @param   value STRING KEY 有效，不含两端的引号的长度；
+ *          BINARY 有效，长度是裸数据的长度，即"<len:data>"中的len；
+ *          HEX 有效，含0x的值的字符串长度；
+ *          NUM 有效，根据escaped是jnum_flag还是总长度；
+ *          ARRAY / OBJECT 有效，直接子节点数量；
+ *          BOOL 有效，false (0) or true (1)
+ * @param   offset STRING KEY BINARY HEX NUM 有效，根据 provided
+ *          是原始字符串偏移还是编辑字符串的偏移；
+ *          ARRAY / OBJECT 有效，存储dom->ptr的本类型的结束偏移
+ * @note    解析器不修改原始字符串，只用这些8字节对象建立坐标系
+ */
+typedef struct {
+    uint32_t keyval; /* uint32_t type:4; uint32_t provided:1; uint32_t escaped:1; uint32_t value:26; */
+    uint32_t offset;
+
+#define RJSON_TYPE_GET(obj)         ((obj)->keyval & 0xfu)
+#define RJSON_PROVIDED_GET(obj)     ((obj)->keyval >> 4 & 0x1u)
+#define RJSON_ESCAPED_GET(obj)      ((obj)->keyval >> 5 & 0x1u)
+#define RJSON_VALUE_GET(obj)        ((obj)->keyval >> 6 & 0x3ffffffu)
+
+#define RJSON_TYPE_SET(obj, v)      ((obj)->keyval = ((obj)->keyval & ~0xfu) | (uint32_t)(v))
+#define RJSON_PROVIDED_SET(obj, v)  ((obj)->keyval = ((obj)->keyval & ~(0x1u << 4)) | ((uint32_t)(v) << 4))
+#define RJSON_ESCAPED_SET(obj, v)   ((obj)->keyval = ((obj)->keyval & ~(0x1u << 5)) | ((uint32_t)(v) << 5))
+#define RJSON_VALUE_SET(obj, v)     ((obj)->keyval = ((obj)->keyval & ~(0x3ffffffu << 6)) | ((uint32_t)(v) << 6))
+} rjson_object;
+
+/*
+ * @brief   the single-block string buffer
+ * @param   size the string size
+ * @param   offset the processed offset of the string
+ * @param   str the character sequence pointer, it may have no trailing '\\0'
+ * @note    mems[1] stores edited strings one by one, each ends with '\\0'
+ */
+/*
+ * @brief   使用单块缓冲
+ * @param   size 字符串大小
+ * @param   offset 字符串处理偏移
+ * @param   str 字符串指针，字符序列可能没有尾0
+ * @note    mems[1] 逐个存放编辑字符串，每个都以空字符结尾
+ */
+typedef struct {
+    uint32_t size;          /* 字符串大小 */
+    uint32_t offset;        /* 字符串偏移 */
+    char *str;              /* 字符串指针 */
+} rjson_mem_t;
+
+/*
+ * @brief   the manager of the raw DOM
+ * @param   size the number of allocated object units
+ * @param   offset the number of used object units
+ * @param   ptr the head pointer of the object array
+ * @param   mems mems[0]: size, offset and pointer of the original string;
+ *          mems[1]: size, offset and pointer of the edited value string
+ * @note    The basic logic of size offset ptr is: if size and ptr already
+ *          have values, the next parsing reuses them and only clears offset,
+ *          so no heap allocation happens in the loop.
+ *          mems[0] is a read-only character sequence (no trailing '\\0'
+ *          required), mems[1] holds escaped edited strings, each with '\\0'.
+ */
+/*
+ * @brief   解析管理结构体
+ * @param   size 对象分配单元个数
+ * @param   offset 对象已使用单元个数
+ * @param   ptr 对象头指针
+ * @param   mems mems[0]原始字符串的大小、处理偏移、指针；
+ *          mems[1]编辑对象值的字符串大小、处理偏移、指针（解析时）
+ * @note    size offset ptr 的基本逻辑是如果size ptr有值，
+ *          重新解析时保留复用并清零offset，循环期间不再进行堆内存分配；
+ *          mems[0] 是只读字符序列（不要求尾0），mems[1] 存转义后的
+ *          编辑字符串，每个都以空字符结尾
+ */
+typedef struct {
+    uint32_t size;          // 对象分配单元个数
+    uint32_t offset;        // 对象已使用单元个数
+    rjson_object *ptr;      // 对象头指针
+    rjson_mem_t mems[2];    // mems[0]原始字符串的大小、处理偏移、指针
+                            // mems[1]编辑对象值的字符串大小、处理偏移、指针
+} rjson_dom_t;
+
+/*
+ * @brief   the raw item with hash code
+ * @param   hash the hash code of key, only child objects of JSON_OBJECT have the value
+ * @param   json the raw json object (the value item)
+ * @note    LJSON uses hash code to accelerate access to member of JSON_OBJECT.
+ */
+/*
+ * @brief   包含rjson对象和hash值的结构
+ * @param   hash 只有JSON_OBJECT才有key值，才有key的hash值
+ * @param   json rjson对象(值的那个item)
+ * @note    LJSON使用hash值来加快获取JSON_OBJECT下的子对象
+ */
+typedef struct {
+    uint32_t hash;
+    rjson_object *json;
+} rjson_item_t;
+
+/*
+ * @brief   the raw items array
+ * @param   conflicted whether the key hashes are conflicted in items, only for JSON_OBJECT parent
+ * @param   total the total size of items
+ * @param   count the total number of child json objects of JSON_ARRAY or JSON_OBJECT
+ * @param   items the array to store child raw json objects
+ * @note    LJSON uses it to store all sub-objects of JSON_ARRAY or JSON_OBJECT.
+ */
+/*
+ * @brief   rjson_item_t 的管理结构
+ * @param   conflicted JSON_OBJECT下的子对象的key的hash值是否有冲突
+ * @param   total 数组的容量
+ * @param   count 数组的当前数量
+ * @param   items 存储rjson对象的数组
+ * @note    LJSON使用它存储JSON_ARRAY或JSON_OBJECT下的所有子对象，使用rjson_get_items接口获取
+ */
+typedef struct {
+    uint32_t conflicted:1;
+    uint32_t reserved:31;
+    uint32_t total;
+    uint32_t count;
+    rjson_item_t *items;
+} rjson_items_t;
+
+/*
+ * @brief   Free the object array of the raw DOM
+ * @param   dom [IN] the raw DOM manager
+ * @return  None
+ * @note    It only frees `ptr` which is allocated by `rjson_parse_common`,
+ *          the original string buffer is managed by the caller.
+ */
+/*
+ * @brief   释放坐标索引DOM的对象数组
+ * @param   dom [IN] 解析管理结构体
+ * @return  无
+ * @note    只释放 `rjson_parse_common` 分配的 ptr，原始字符串缓冲由调用方管理
+ */
+void rjson_dom_free(rjson_dom_t *dom);
+
+/*
+ * @brief   Get the total number of raw objects in the DOM
+ * @param   dom [IN] the raw DOM manager
+ * @return  the total number of tape objects
+ */
+/*
+ * @brief   获取坐标索引DOM的对象总数
+ * @param   dom [IN] 解析管理结构体
+ * @return  tape对象总数
+ */
+static inline int rjson_item_total_get(rjson_dom_t *dom)
+{
+    return dom ? (int)dom->offset : 0;
+}
+
+/*
+ * @brief   Get the information of an escaped LJSON string
+ * @param   str [IN] the escaped string, it MUST be NUL-terminated
+ * @param   info [OUT] store the string information, cannot be NULL
+ * @return  -1 if a character that needs escaping is not escaped (bare '"' or
+ *          a trailing '\\'), 0 on success
+ * @note    `escaped` means the escaped character sequence contains backslash
+ *          escapes; `len` is the length of that escaped sequence.
+ */
+/*
+ * @brief   获取转义后的LJSON字符串的信息
+ * @param   str [IN] 转义后的字符串，必须带尾0
+ * @param   info [OUT] 存储字符串信息，不能为NULL
+ * @return  有需要转义的字符但未转义(裸 '"' 或结尾单个 '\\')返回-1；成功返回0
+ * @note    escaped表示转义后的字符序列含反斜杠转义；len是该序列的长度
+ */
+int rjson_string_info_get(const char *str, json_strinfo_t *info);
+
+/*
+ * @brief   Update the information of an escaped LJSON string
+ * @param   jstr [INOUT] the LJSON string, its `info` is filled when `info.len` is 0
+ * @return  -1 on invalid escape, 0 on success
+ * @note    When `info.len` is 0, `str` MUST be NUL-terminated for scanning;
+ *          when `info.len` is already set, `str` may have no trailing '\\0'.
+ */
+/*
+ * @brief   更新转义后的LJSON字符串的信息
+ * @param   jstr [INOUT] 要处理的对象，info.len为0时填充info
+ * @return  转义非法返回-1；成功返回0
+ * @note    info.len为0时str必须带尾0以供扫描；已设置info.len时str可以不带尾0
+ */
+static inline int rjson_string_info_update(json_string_t *jstr)
+{
+    if (!jstr->info.len)
+        return rjson_string_info_get(jstr->str, &jstr->info);
+    return 0;
+}
+
+/*
+ * @brief   Calculate the hash code of an escaped LJSON string
+ * @param   jstr [INOUT] the LJSON string, `info.len` is filled when it is 0
+ * @return  the hash value
+ * @note    `str` is the escaped character sequence; it MUST be NUL-terminated
+ *          only when `info.len` is 0 (the string is scanned in that case).
+ */
+/*
+ * @brief   计算转义后的LJSON字符串的hash值
+ * @param   jstr [INOUT] 字符串数据，info.len为0时会填充
+ * @return  hash值
+ * @note    str是转义后的字符序列；仅当info.len为0（需要扫描）时要求带尾0
+ */
+uint32_t rjson_string_hash_code(json_string_t *jstr);
+
+/*
+ * @brief   Set the string of a JSON_STRING or JSON_KEY tape item (unescaped input)
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the tape item to be set (JSON_STRING or JSON_KEY)
+ * @param   str [IN] the string BEFORE escaping, MUST be NUL-terminated
+ * @return  -1 on failure, 0 on success
+ * @note    This is the ONLY RAW interface whose string argument is before
+ *          escaping: `json_str_to_escaped` generates the escaped sequence into
+ *          dom->mems[1] with a trailing '\\0', and the item becomes `provided`=1.
+ *          All other string arguments/results of RAW interfaces are escaped.
+ */
+/*
+ * @brief   设置JSON_STRING或JSON_KEY的tape项字符串（转义前的字符串）
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] 被设置的tape项 (JSON_STRING 或 JSON_KEY)
+ * @param   str [IN] 转义前的字符串，必须带尾0
+ * @return  失败返回-1；成功返回0
+ * @note    这是唯一一个字符串参数为转义前字符串的RAW接口：
+ *          内部用 json_str_to_escaped 生成转义后的字符串到 dom->mems[1]
+ *          并以空字符结尾，同时把项置为 provided=1；
+ *          RAW 接口其余的字符串参数或结果都是转义后的字符串
+ */
+int rjson_set_tape_string(rjson_dom_t *dom, rjson_object *json, const char *str);
+
+/*
+ * @brief   Get the string of JSON_STRING raw object
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the raw json object to be get (the value item)
+ * @param   jstr [OUT] store the LJSON string value
+ * @return  NULL on failure, jstr on success
+ * @note    The returned `str` is always the escaped character sequence (a
+ *          slice of dom->mems[]); it is NOT NUL-terminated when `provided` is 0
+ *          and ends with '\\0' when `provided` is 1, so always use `info.len`.
+ *          `info.escaped` tells whether that sequence contains backslash
+ *          escapes. The original string is never modified.
+ */
+/*
+ * @brief   获取JSON_STRING类型的rjson对象的值
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] 被获取值的rjson对象(值的那个item)
+ * @param   jstr [OUT] 存储获取到的值
+ * @return  失败返回NULL；成功返回jstr
+ * @note    返回的str始终是转义后的字符序列(dom->mems[]的切片)；
+ *          provided为0时不带尾0，provided为1时以空字符结尾，请使用info.len；
+ *          info.escaped表示该序列是否含反斜杠转义；接口不会修改原始字符串
+ */
+static inline json_string_t *rjson_get_string_value(rjson_dom_t *dom, rjson_object *json, json_string_t *jstr)
+{
+    if (RJSON_TYPE_GET(json) == JSON_STRING) {
+        memset(&jstr->info, 0, sizeof(jstr->info));
+        jstr->info.escaped = RJSON_ESCAPED_GET(json);
+        jstr->info.len = RJSON_VALUE_GET(json);
+        jstr->str = dom->mems[RJSON_PROVIDED_GET(json)].str + json->offset;
+        return jstr;
+    }
+    return NULL;
+}
+
+/*
+ * @brief   Set the key of raw json object
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the value item, the API sets the key item just before it
+ * @param   jkey [IN] the escaped LJSON string key
+ * @return  -1 on failure, 0 on success
+ * @note    `jkey->str` is the escaped character sequence; when `info.len` is 0
+ *          it MUST be NUL-terminated (scanning is needed), otherwise it may
+ *          have no trailing '\\0'. The escaped string is copied to dom->mems[1]
+ *          with a trailing '\\0'; the original string is never modified.
+ */
+/*
+ * @brief   设置rjson的key
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] 值的那个item，本接口设置它前一个item(即key)的值
+ * @param   jkey [IN] 转义后的key，可以预先填好len/escaped成员加快速度
+ * @return  失败返回-1；成功返回0
+ * @note    jkey->str是转义后的字符序列；info.len为0时必须带尾0(需要扫描)，
+ *          已设置info.len时可以不带尾0；转义后的字符串复制到dom->mems[1]
+ *          并以空字符结尾；不会修改原始字符串
+ */
+int rjson_set_key(rjson_dom_t *dom, rjson_object *json, json_string_t *jkey);
+
+/*
+ * @brief   Set the string of JSON_STRING raw object
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the value item to be set
+ * @param   jstr [IN] the escaped LJSON string value
+ * @return  -1 on failure, 0 on success
+ * @note    `jstr->str` is the escaped character sequence; when `info.len` is 0
+ *          it MUST be NUL-terminated (scanning is needed), otherwise it may
+ *          have no trailing '\\0'. The escaped string is copied to dom->mems[1]
+ *          with a trailing '\\0'; the original string is never modified.
+ */
+/*
+ * @brief   设置JSON_STRING类型的rjson对象的值
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] 被设置的值的那个item
+ * @param   jstr [IN] 转义后的值，可以预先填好len/escaped成员加快速度
+ * @return  失败返回-1；成功返回0
+ * @note    jstr->str是转义后的字符序列；info.len为0时必须带尾0(需要扫描)，
+ *          已设置info.len时可以不带尾0；转义后的字符串复制到dom->mems[1]
+ *          并以空字符结尾；不会修改原始字符串
+ */
+int rjson_set_string_value(rjson_dom_t *dom, rjson_object *json, json_string_t *jstr);
+
+/*
+ * @brief   Get the binary of JSON_BINARY raw object
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the raw json object to be get (the value item)
+ * @param   jbin [OUT] store the LJSON binary value
+ * @return  NULL on failure, jbin on success
+ * @note    The returned `bin` is a slice of dom->mems[]; use `info.len`.
+ *          It is NOT NUL-terminated when `provided` is 0 and ends with '\\0'
+ *          when `provided` is 1. The original string is never modified.
+ */
+/*
+ * @brief   获取JSON_BINARY类型的rjson对象的值
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] 被获取值的rjson对象(值的那个item)
+ * @param   jbin [OUT] 存储获取到的值
+ * @return  失败返回NULL；成功返回jbin
+ * @note    返回的bin是dom->mems[]的切片，请使用info.len；
+ *          provided为0时不带尾0，provided为1时以空字符结尾；接口不会修改原始字符串
+ */
+static inline json_binary_t *rjson_get_binary_value(rjson_dom_t *dom, rjson_object *json, json_binary_t *jbin)
+{
+    if (RJSON_TYPE_GET(json) == JSON_BINARY) {
+        memset(&jbin->info, 0, sizeof(jbin->info));
+        jbin->info.len = RJSON_VALUE_GET(json);
+        jbin->bin = (void *)(dom->mems[RJSON_PROVIDED_GET(json)].str + json->offset);
+        return jbin;
+    }
+    return NULL;
+}
+
+/*
+ * @brief   Set the binary of JSON_BINARY raw object
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the value item to be set
+ * @param   jbin [IN] the LJSON binary value
+ * @return  -1 on failure, 0 on success
+ * @note    Raw data is copied to dom->mems[1] and null-terminated; the original string
+ *          is not modified.
+ *          Internally, the interface allocates 6 extra bytes instead of 1, so that less
+ *          space is reserved at once for non-formatted printing. It currently reserves
+ *          an additional "dom->offset * 4"; if this interface did not allocate it, it
+ *          would have to be "* 9". The meaning of "4" is that the value can grow by at
+ *          most 4, e.g. setting "0" to "false"; no other case is larger than this.
+ */
+/*
+ * @brief   设置JSON_BINARY类型的rjson对象的值
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] 被设置的值的那个item
+ * @param   jbin [IN] 要设置的值
+ * @return  失败返回-1；成功返回0
+ * @note    裸数据复制到dom->mems[1]并以空字符结尾；不会修改原始字符串。
+ *          接口内部额外多分配6个字节而不是1个，是为了非格式化打印一次性预留更少的空间，
+ *          现在是多预留“dom->offset * 4”，如果此接口不分配，就要“* 9”，“4” 的意义是改
+ *          值最大多4，例如将“0”设为“false”，没有其它情形比这更多的了。
+ */
+int rjson_set_binary_value(rjson_dom_t *dom, rjson_object *json, json_binary_t *jbin);
+
+/*
+ * @brief   Get the value of numerical raw object
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the value item
+ * @param   type [IN] the json object type
+ * @param   value [OUT] the json object value
+ * @return  -1 on failure, 0 on success, >0(original type) on success with type cast
+ * @note    The raw number string is a character sequence (it may have no
+ *          trailing '\\0') and is parsed on demand; the original string is
+ *          never modified. Only JSON_RNUM and JSON_BOOL value items are valid;
+ *          other types behave like `json_get_number_value` (write zero and
+ *          return their own type).
+ */
+/*
+ * @brief   获取数字rjson对象的值
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] 值的那个item
+ * @param   type [IN] 获取值value的类型
+ * @param   value [OUT] 回写获取到的值
+ * @return  失败返回-1；成功且类型对应返回0；成功且类型强转返回正数
+ * @note    裸数字字符串是字符序列(可能不带尾0)，按需解析；不会修改原始字符串；
+ *          仅JSON_RNUM和JSON_BOOL值项有效，其它类型与json_get_number_value
+ *          行为一致(写0并返回自身类型)
+ */
+int rjson_get_number_value(rjson_dom_t *dom, rjson_object *json, json_type_t type, void *value);
+static inline bool rjson_get_bool_value(rjson_dom_t *dom, rjson_object *json) { bool value = 0; rjson_get_number_value(dom, json, JSON_BOOL, &value); return value; }
+static inline int32_t rjson_get_int_value(rjson_dom_t *dom, rjson_object *json) { int32_t value = 0; rjson_get_number_value(dom, json, JSON_INT, &value); return value; }
+static inline uint32_t rjson_get_hex_value(rjson_dom_t *dom, rjson_object *json) { uint32_t value = 0; rjson_get_number_value(dom, json, JSON_HEX, &value); return value; }
+static inline int64_t rjson_get_lint_value(rjson_dom_t *dom, rjson_object *json) { int64_t value = 0; rjson_get_number_value(dom, json, JSON_LINT, &value); return value; }
+static inline uint64_t rjson_get_lhex_value(rjson_dom_t *dom, rjson_object *json) { uint64_t value = 0; rjson_get_number_value(dom, json, JSON_LHEX, &value); return value; }
+static inline double rjson_get_double_value(rjson_dom_t *dom, rjson_object *json) { double value = 0; rjson_get_number_value(dom, json, JSON_DOUBLE, &value); return value; }
+
+/*
+ * @brief   Set the value of numerical raw object
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the value item
+ * @param   type [IN] the type of value to set
+ * @param   value [IN] the value to set
+ * @return  -1 on failure, 0 on success
+ * @note    A number string is generated into dom->mems[1] with a trailing '\\0'
+ *          and the item becomes JSON_RNUM; BOOL values stay in the item and
+ *          special doubles (nan/inf/-inf) use jnum_flag. The original string is
+ *          never modified. Container values cannot be changed.
+ */
+/*
+ * @brief   设置数字rjson对象的值
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] 值的那个item
+ * @param   type [IN] 设置的值value的类型
+ * @param   value [IN] 要设置的值
+ * @return  失败返回-1；成功返回0
+ * @note    生成数字字符串到dom->mems[1]并以空字符结尾，把item置为JSON_RNUM；
+ *          bool值保留在item中，特殊双精度nan/inf/-inf使用jnum_flag；
+ *          不会修改原始字符串，不可以改容器的值
+ */
+int rjson_set_number_value(rjson_dom_t *dom, rjson_object *json, json_type_t type, void *value);
+static inline int rjson_set_bool_value(rjson_dom_t *dom, rjson_object *json, bool value) { return rjson_set_number_value(dom, json, JSON_BOOL, &value); }
+static inline int rjson_set_int_value(rjson_dom_t *dom, rjson_object *json, int32_t value) { return rjson_set_number_value(dom, json, JSON_INT, &value); }
+static inline int rjson_set_hex_value(rjson_dom_t *dom, rjson_object *json, uint32_t value) { return rjson_set_number_value(dom, json, JSON_HEX, &value); }
+static inline int rjson_set_lint_value(rjson_dom_t *dom, rjson_object *json, int64_t value) { return rjson_set_number_value(dom, json, JSON_LINT, &value); }
+static inline int rjson_set_lhex_value(rjson_dom_t *dom, rjson_object *json, uint64_t value) { return rjson_set_number_value(dom, json, JSON_LHEX, &value); }
+static inline int rjson_set_double_value(rjson_dom_t *dom, rjson_object *json, double value) { return rjson_set_number_value(dom, json, JSON_DOUBLE, &value); }
+
+#ifdef __cplusplus
+}
+static inline int rjson_set_number(rjson_dom_t *dom, rjson_object *json, bool value) { return rjson_set_number_value(dom, json, JSON_BOOL, &value); }
+static inline int rjson_set_number(rjson_dom_t *dom, rjson_object *json, int32_t value) { return rjson_set_number_value(dom, json, JSON_INT, &value); }
+static inline int rjson_set_number(rjson_dom_t *dom, rjson_object *json, uint32_t value) { return rjson_set_number_value(dom, json, JSON_HEX, &value); }
+static inline int rjson_set_number(rjson_dom_t *dom, rjson_object *json, int64_t value) { return rjson_set_number_value(dom, json, JSON_LINT, &value); }
+static inline int rjson_set_number(rjson_dom_t *dom, rjson_object *json, uint64_t value) { return rjson_set_number_value(dom, json, JSON_LHEX, &value); }
+static inline int rjson_set_number(rjson_dom_t *dom, rjson_object *json, double value) { return rjson_set_number_value(dom, json, JSON_DOUBLE, &value); }
+extern "C" {
+#else
+/* C11泛型选择(Generic selection) */
+#define rjson_set_number(dom, json, value)  _Generic((value), \
+bool            : rjson_set_bool_value                 , \
+int32_t         : rjson_set_int_value                  , \
+uint32_t        : rjson_set_hex_value                  , \
+int64_t         : rjson_set_lint_value                 , \
+uint64_t        : rjson_set_lhex_value                 , \
+double          : rjson_set_double_value)(dom, json, value)
+#endif
+
+/*
+ * @brief   Get the total child objects of JSON_ARRAY raw object (not recursive)
+ * @param   json [IN] the JSON_ARRAY object
+ * @return  the total child objects
+ */
+/*
+ * @brief   获取JSON_ARRAY类型rjson对象的子对象个数(不递归)
+ * @param   json [IN] rjson对象
+ * @return  子对象数量
+ */
+static inline int rjson_get_array_size(rjson_object *json)
+{
+    return (RJSON_TYPE_GET(json) == JSON_ARRAY) ? RJSON_VALUE_GET(json) : 0;
+}
+
+/*
+ * @brief   Get the total child objects of JSON_OBJECT raw object (not recursive)
+ * @param   json [IN] the JSON_OBJECT object
+ * @return  the total child objects
+ */
+/*
+ * @brief   获取JSON_OBJECT类型rjson对象的子对象个数(不递归)
+ * @param   json [IN] rjson对象
+ * @return  子对象数量
+ */
+static inline int rjson_get_object_size(rjson_object *json)
+{
+    return (RJSON_TYPE_GET(json) == JSON_OBJECT) ? RJSON_VALUE_GET(json) : 0;
+}
+
+/*
+ * @brief   Get the specified object in JSON_ARRAY raw object
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the JSON_ARRAY object
+ * @param   seq [IN] the sequence number
+ * @param   prev [INOUT] to store the previous value item, it can be NULL
+ * @return  NULL on failure, a pointer on success
+ * @note    If `*prev` is not NULL, the API ignores `seq` and directly retrieves
+ *          the next value item. All input/output items are value items.
+ */
+/*
+ * @brief   获取JSON_ARRAY类型rjson对象的指定序号的子对象
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] rjson对象
+ * @param   seq [IN] 序号
+ * @param   prev [INOUT] 存储前一个值的item，不是删除时可以设为NULL
+ * @return  失败返回NULL；成功返回指针
+ * @note    如果 `*prev` 不是空指针, 本接口会忽略 `seq` 的值并
+ *          直接获取 `*prev` 的下一个节点；传参和结果都是值的item
+ */
+rjson_object *rjson_get_array_item(rjson_dom_t *dom, rjson_object *json, int seq, rjson_object **prev);
+
+/*
+ * @brief   Get the specified object in JSON_OBJECT raw object
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the JSON_OBJECT object
+ * @param   key [IN] the escaped key string, MUST be NUL-terminated
+ * @param   prev [INOUT] to store the previous value item, it can be NULL
+ * @return  NULL on failure, a pointer on success
+ * @note    If `*prev` is not NULL, the API first checks if the key of the
+ *          next value item after `*prev` matches the requested `key`.
+ *          `key` is compared with the escaped key sequence stored in
+ *          dom->mems[]; that sequence needs no trailing '\\0', but `key` does.
+ */
+/*
+ * @brief   获取JSON_OBJECT类型rjson对象的指定key的子对象
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] rjson对象
+ * @param   key [IN] 转义后的键值，必须带尾0
+ * @param   prev [INOUT] 存储前一个值的item，不是删除时可以设为NULL
+ * @return  失败返回NULL；成功返回指针
+ * @note    如果 `*prev` 不是空指针, 本接口会先判断 `*prev` 的下一个节点的key
+ *          是否是要求的key，不是再从头开始判断，可加速获取节点；
+ *          key按dom->mems[]中转义后的字符序列比较，
+ *          该序列不需要尾0，但传入的key需要尾0
+ */
+rjson_object *rjson_get_object_item(rjson_dom_t *dom, rjson_object *json, const char *key, rjson_object **prev);
+
+/*
+ * @brief   Search the specified object in child items of JSON_OBJECT raw object
+ * @param   dom [IN] the raw DOM manager
+ * @param   items [IN] all child raw json objects of JSON_OBJECT
+ * @param   jkey [IN] the searched LJSON string key (escaped sequence)
+ * @param   hash [IN] the hash value for searched key, if it is zero, the func will calculate actual hash
+ * @return  NULL on failure, a pointer on success
+ * @note    LJSON uses dichotomy to search the specific json object;
+ *          `jkey->str` is the escaped sequence: when `info.len` is 0 it MUST
+ *          be NUL-terminated and `hash` should be 0 so the interface fills
+ *          `info.len`; otherwise it may have no trailing '\\0'.
+ *          `jkey` is compared with the escaped key sequence in dom->mems[]
+ */
+/*
+ * @brief   从items存储的数组中找到指定key的对象
+ * @param   dom [IN] 解析管理结构体
+ * @param   items [IN] 存储rjson对象数组的管理结构
+ * @param   jkey [IN] 要查找的key(转义后的字符序列)，可预先填好len/escaped成员加快速度
+ * @param   hash [IN] 要查找的hash值
+ * @return  失败返回NULL；成功返回指针
+ * @note    LJSON使用二分法和hash值加快查找速度；
+ *          jkey->str是转义后的字符序列：info.len为0时必须带尾0且hash传0
+ *          以便接口填充info.len，已设置info.len时可以不带尾0；
+ *          jkey按dom->mems[]中转义后的key字符序列比较
+ */
+rjson_object *rjson_search_object_item(rjson_dom_t *dom, rjson_items_t *items, json_string_t *jkey, uint32_t hash);
+
+/*
+ * @brief   Free alloced memory in rjson_items_t
+ * @param   items [INOUT] the raw json items
+ * @return  None
+ */
+/*
+ * @brief   释放items的内存
+ * @param   items [IN] 存储rjson对象数组的管理结构
+ * @return  无返回值
+ */
+void rjson_free_items(rjson_items_t *items);
+
+/*
+ * @brief   Get all child json objects of JSON_ARRAY or JSON_OBJECT raw object
+ * @param   dom [IN] the raw DOM manager
+ * @param   json [IN] the JSON_ARRAY or JSON_OBJECT object to get
+ * @param   items [INOUT] the raw json items
+ * @return  -1 on failure, 0 on success
+ * @note    The stored items are all value items; LJSON uses it to accelerate
+ *          access to member of JSON_ARRAY or JSON_OBJECT
+ */
+/*
+ * @brief   获取JSON_ARRAY或JSON_OBJECT类型的rjson对象下的所有子对象
+ * @param   dom [IN] 解析管理结构体
+ * @param   json [IN] rjson对象
+ * @param   items [INOUT] 回写获取到的所有子对象
+ * @return  失败返回-1；成功返回0
+ * @note    数组里存储的是值的item；LJSON将子对象由tape改存储为数组，可以显著加快获取速度
+ */
+int rjson_get_items(rjson_dom_t *dom, rjson_object *json, rjson_items_t *items);
+#endif
+
 /**************** json DOM printer / DOM打印器 ****************/
 
 /*
@@ -2327,6 +3053,160 @@ static inline int json_sax_parse_file(const char *path, json_sax_cb_t cb)
 }
 
 #endif
+
+#if JSON_RAW_APIS_SUPPORT
+
+/**************** json RAW printer / RAW打印器 ****************/
+/*
+ * @brief   The common raw DOM printer (to string only)
+ * @param   dom [IN] the raw DOM manager
+ * @param   choice [INOUT] the print choice, `path` is not supported
+ * @return  NULL on failure, the printed string on success
+ * @note    It copies the original coordinate slices directly, so numbers are
+ *          never converted and strings are never re-escaped.
+ *          Set `choice->ptr` to reuse the print buffer between loops,
+ *          finally use `json_memory_free` to free `choice->ptr->p`.
+ */
+/*
+ * @brief   通用的坐标索引DOM打印器（只支持打印到字符串）
+ * @param   dom [IN] 解析管理结构体
+ * @param   choice [INOUT] 打印选项，不支持 path 打印到文件
+ * @return  失败返回NULL；成功返回打印的字符串
+ * @note    直接复制原始坐标切片，不转换数字、不重新转义字符串；
+ *          设置 choice->ptr 可在循环间复用打印缓冲，
+ *          最后使用 json_memory_free 释放 choice->ptr->p
+ */
+char *rjson_print_common(rjson_dom_t *dom, json_print_choice_t *choice);
+
+/*
+ * @brief   Formatted raw DOM printer to string
+ * @param   dom [IN] the raw DOM manager
+ * @param   length [OUT] the length of the returned printed string
+ * @param   ptr [INOUT] pre-allocated memory for printing
+ * @return  NULL on failure, a pointer on success
+ */
+/*
+ * @brief   格式化坐标索引DOM打印器，输出到字符串
+ * @param   dom [IN] 解析管理结构体
+ * @param   length [OUT] 返回的打印字符串的长度
+ * @param   ptr [INOUT] 预分配的内存用于打印
+ * @return  失败返回NULL；成功返回指针
+ */
+static inline char *rjson_print_format(rjson_dom_t *dom, size_t *length, json_print_ptr_t *ptr)
+{
+    json_print_choice_t choice;
+    char *str = NULL;
+
+    memset(&choice, 0, sizeof(choice));
+    choice.format_flag = true;
+    choice.item_total = (int)dom->offset;
+    choice.ptr = ptr;
+    str = rjson_print_common(dom, &choice);
+    if (length)
+        *length = choice.str_len;
+    return str;
+}
+
+/*
+ * @brief   Compressed raw DOM printer to string
+ * @param   dom [IN] the raw DOM manager
+ * @param   length [OUT] the length of the returned printed string
+ * @param   ptr [INOUT] pre-allocated memory for printing
+ * @return  NULL on failure, a pointer on success
+ */
+/*
+ * @brief   压缩坐标索引DOM打印器，输出到字符串
+ * @param   dom [IN] 解析管理结构体
+ * @param   length [OUT] 返回的打印字符串的长度
+ * @param   ptr [INOUT] 预分配的内存用于打印
+ * @return  失败返回NULL；成功返回指针
+ */
+static inline char *rjson_print_unformat(rjson_dom_t *dom, size_t *length, json_print_ptr_t *ptr)
+{
+    json_print_choice_t choice;
+    char *str = NULL;
+
+    memset(&choice, 0, sizeof(choice));
+    choice.format_flag = false;
+    choice.item_total = (int)dom->offset;
+    choice.ptr = ptr;
+    str = rjson_print_common(dom, &choice);
+    if (length)
+        *length = choice.str_len;
+    return str;
+}
+
+/**************** json RAW parser / RAW解析器 ****************/
+
+/*
+ * @brief   The common raw DOM parser
+ * @param   dom [INOUT] the raw DOM manager, mems[0] must be set
+ * @return  NULL on failure, the pointer of the root object on success
+ * @note    It does not parse numbers, does not unescape and never modifies
+ *          the original string (a character sequence, no trailing '\\0'
+ *          required; a few readable padding bytes after `size` are needed,
+ *          the same contract as INSITU parsers). If `ptr`/`size` are already
+ *          set, the buffer is reused (zero-heap mode).
+ */
+/*
+ * @brief   通用的坐标索引DOM解析器
+ * @param   dom [INOUT] 解析管理结构体，必须设置 mems[0]
+ * @return  失败返回NULL；成功返回根对象指针
+ * @note    不解析数字、不处理转义、不修改原始字符串(字符序列，不要求尾0；
+ *          size之后需要少量可读填充字节，与INSITU解析器口径相同)；
+ *          若 ptr/size 已有值则复用缓冲（零堆模式）
+ */
+rjson_object *rjson_parse_common(rjson_dom_t *dom);
+
+/*
+ * @brief   The raw DOM parser from a string
+ * @param   dom [INOUT] the raw DOM manager
+ * @param   str [IN] the original character sequence, read-only
+ * @param   size [IN] the string size, 0 means strlen(str)
+ * @return  NULL on failure, the pointer of the root object on success
+ */
+/*
+ * @brief   从字符串进行坐标索引DOM解析
+ * @param   dom [INOUT] 解析管理结构体
+ * @param   str [IN] 原始字符序列，只读
+ * @param   size [IN] 字符串大小，为0时取 strlen(str)
+ * @return  失败返回NULL；成功返回根对象指针
+ */
+static inline rjson_object *rjson_parse_str(rjson_dom_t *dom, const char *str, uint32_t size)
+{
+    dom->mems[0].str = (char *)str;
+    dom->mems[0].size = size ? size : (uint32_t)strlen(str);
+    dom->mems[0].offset = 0;
+    return rjson_parse_common(dom);
+}
+
+/*
+ * @brief   Convert the raw DOM to an editable LJSON DOM
+ * @param   dom [IN] the raw DOM manager
+ * @param   mem [IN] the block memory manager, NULL for classic malloc
+ * @param   reuse [IN] only valid when mem is not NULL
+ * @return  NULL on failure, the root json_object on success
+ * @note    mem == NULL: classic malloc, free the result with json_del_object;
+ *          mem != NULL and reuse == false: pool allocation, free with pjson_memory_free(mem);
+ *          mem != NULL and reuse == true: objects come from the pool but strings are
+ *          slices of dom->mems (the mems are modified in place and dom->mems[1]
+ *          must NOT be freed by the caller). Free with pjson_memory_free(mem) only.
+ */
+/*
+ * @brief   将坐标索引DOM转换为可编辑的LJSON DOM
+ * @param   dom [IN] 解析管理结构体
+ * @param   mem [IN] 块内存管理器，为NULL时使用标准裸分配
+ * @param   reuse [IN] 仅当mem不为NULL时有效
+ * @return  失败返回NULL；成功返回根json_object
+ * @note    mem为NULL: 标准裸分配，使用json_del_object释放；
+ *          mem不为NULL且reuse为false: 内存池分配，使用pjson_memory_free(mem)释放；
+ *          mem不为NULL且reuse为true: 对象由内存池分配，字符串直接修改dom的mems
+ *          (原位复用)，mems[1]不能释放，只能用pjson_memory_free(mem)释放对象
+ */
+json_object *rjson_to_mutdom(rjson_dom_t *dom, json_mem_t *mem, bool reuse);
+
+#endif
+
 #ifdef __cplusplus
 }
 #endif

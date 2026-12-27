@@ -139,10 +139,17 @@ static void usage_print(const char *func)
     printf("\t%s %s  6 ==> test json_sax_parse_str()\n", func, ANY_JSON_NAME);
     printf("\t%s %s  7 ==> test json_sax_parse_file()\n", func, ANY_JSON_NAME);
 #endif
+#if JSON_RAW_APIS_SUPPORT
+    printf("\t%s %s  8 ==> test rjson_parse_str()\n", func, ANY_JSON_NAME);
+#endif
     printf("\t%s %s  <1-3> diswr ==> test without write data to file\n", func, ANY_JSON_NAME);
 
-    printf("\t%s %s >7 ==> test json_reuse_parse_str() <num> times\n", func, ANY_JSON_NAME);
-    printf("\t%s %s >7 print ==> test json_print_format/unformat() <num> times\n", func, ANY_JSON_NAME);
+    printf("\t%s %s >8 ==> test json_reuse_parse_str() <num> times\n", func, ANY_JSON_NAME);
+    printf("\t%s %s >8 print ==> test json_print_format/unformat() <num> times\n", func, ANY_JSON_NAME);
+#if JSON_RAW_APIS_SUPPORT
+    printf("\t%s %s >8:raw ==> test rjson_parse_str() <num> times\n", func, ANY_JSON_NAME);
+    printf("\t%s %s >8:raw print ==> test rjson_print_format/unformat() <num> times\n", func, ANY_JSON_NAME);
+#endif
 #if JSON_SAX_APIS_SUPPORT
     printf("Usage:  %s 0 ==> test json_sax_print_xxxx()\n", func);
 #endif
@@ -323,7 +330,9 @@ int test_reuse_parse_repeat(const char *file, int times)
         total_ns += _system_ns_get() - last_ns;
     }
 
-    printf("Repeat %d times, LJSON reuse parse costs %llu ns\n", times, total_ns);
+    double speed = (double)(size * times) / (1.024 * 1.024 * 1.024 * total_ns);
+    printf("LJSON [reuse] parse: speed=%.4g GB/s cost=%llu ns | file=%u B\n",
+        speed, total_ns, (unsigned int)size);
     free(bak);
     pjson_memory_free(&mem);
     read_file_data_free(&data, &size);
@@ -374,8 +383,12 @@ int test_reuse_print_repeat(const char *file, int times)
         unformat_ns += ns3 - ns2;
     }
 
-    printf("Repeat %d times, original size=%d, LJSON reuse print costs: format ns=%llu len=%d; unformat ns=%llu, len=%d\n",
-        times, (int)size, format_ns, (int)len1, unformat_ns, (int)len2);
+    double speed = (double)(size * times) / (1.024 * 1.024 * 1.024 * format_ns);
+    printf("LJSON [reuse] format: speed=%.4g GB/s cost=%llu ns size=%u B\n",
+        speed, format_ns, (unsigned int)len1);
+    speed = (double)(size * times) / (1.024 * 1.024 * 1.024 * unformat_ns);
+    printf("            unformat: speed=%.4g GB/s cost=%llu ns size=%u B | file=%u B\n",
+        speed, unformat_ns, (unsigned int)len2, (unsigned int)size);
 
     json_memory_free(ptr.p);
     pjson_memory_free(&mem);
@@ -383,6 +396,154 @@ int test_reuse_print_repeat(const char *file, int times)
 
     return 0;
 }
+
+#if JSON_RAW_APIS_SUPPORT
+int test_raw_parse_repeat(const char *file, int times)
+{
+    int i = 0;
+    size_t size = 0;
+    char *data = NULL;
+    rjson_object *json = NULL;
+    rjson_dom_t dom = {0};
+    unsigned long long total_ns = 0, last_ns = 0;
+
+    if (read_file_to_data(file, &data, &size) < 0) {
+        printf("read file %s failed!\n", file);
+        return -1;
+    }
+
+    for (i = 0; i < times; ++i) {
+        last_ns = _system_ns_get();
+        json = rjson_parse_str(&dom, data, size);
+        (void)json; // prevent warning
+        total_ns += _system_ns_get() - last_ns;
+    }
+
+    double speed = (double)(size * times) / (1.024 * 1.024 * 1.024 * total_ns);
+    printf("LJSON [raw] parse: speed=%.4g GB/s cost=%llu ns | file=%u B\n",
+        speed, total_ns, (unsigned int)size);
+    rjson_dom_free(&dom);
+    read_file_data_free(&data, &size);
+
+    return 0;
+}
+
+int test_raw_print_repeat(const char *file, int times)
+{
+    int i = 0;
+    size_t size = 0, len1 = 0, len2 = 0;
+    char *data = NULL;
+    rjson_object *json = NULL;
+    rjson_dom_t dom = {0};
+    json_print_ptr_t ptr = {0};
+
+    unsigned long long format_ns = 0, unformat_ns = 0;
+    unsigned long long ns1 = 0, ns2 = 0, ns3 = 0;
+
+    if (read_file_to_data(file, &data, &size) < 0) {
+        printf("read file %s failed!\n", file);
+        return -1;
+    }
+    ptr.size = size * 9 >> 3;
+
+    json = rjson_parse_str(&dom, data, size);
+    if (!json) {
+        read_file_data_free(&data, &size);
+        printf("parse json file %s failed!\n", file);
+        return -1;
+    }
+
+    for (i = 0; i < times; ++i) {
+        ns1 = _system_ns_get();
+        len1 = 0;
+        rjson_print_format(&dom, &len1, &ptr);
+
+        ns2 = _system_ns_get();
+        len2 = 0;
+        rjson_print_unformat(&dom, &len2, &ptr);
+
+        ns3 = _system_ns_get();
+        format_ns += ns2 - ns1;
+        unformat_ns += ns3 - ns2;
+    }
+
+    double speed = (double)(size * times) / (1.024 * 1.024 * 1.024 * format_ns);
+    printf("LJSON [raw] format: speed=%.4g GB/s cost=%llu ns size=%u B\n",
+        speed, format_ns, (unsigned int)len1);
+    speed = (double)(size * times) / (1.024 * 1.024 * 1.024 * unformat_ns);
+    printf("          unformat: speed=%.4g GB/s cost=%llu ns size=%u B | file=%u B\n",
+        speed, unformat_ns, (unsigned int)len2, (unsigned int)size);
+
+    json_memory_free(ptr.p);
+    rjson_dom_free(&dom);
+    read_file_data_free(&data, &size);
+
+    return 0;
+}
+
+int test_raw_parse_print(const char *file, bool diswr)
+{
+    size_t size = 0;
+    char *data = NULL;
+    rjson_object *json = NULL;
+    rjson_dom_t dom = {0};
+    unsigned int ms[8] = {0};
+
+    ms[0] = _system_ms_get();
+    if (read_file_to_data(file, &data, &size) < 0) {
+        printf("read file %s failed!\n", file);
+        return -1;
+    }
+
+    ms[1] = _system_ms_get();
+    json = rjson_parse_str(&dom, data, size);
+    if (!json) {
+        read_file_data_free(&data, &size);
+        printf("parse json file %s failed!\n", file);
+        return -1;
+    }
+
+    ms[2] = _system_ms_get();
+    s_print_str = rjson_print_format(&dom, &s_print_size, NULL);
+
+    ms[3] = _system_ms_get();
+    if (s_print_str) {
+        if (!diswr) {
+            snprintf(s_dst_json_path, sizeof(s_dst_json_path), "%s-%d.format.json", file, 8);
+            copy_data_to_file(s_print_str, s_print_size, s_dst_json_path);
+        }
+        json_memory_free(s_print_str);
+        s_print_str = NULL;
+    }
+
+    ms[4] = _system_ms_get();
+    ms[5] = ms[4];
+    s_print_str = rjson_print_unformat(&dom, &s_print_size, NULL);
+
+    ms[6] = _system_ms_get();
+    if (s_print_str) {
+        if (!diswr) {
+            snprintf(s_dst_json_path, sizeof(s_dst_json_path), "%s-%d.unformat.json", file, 8);
+            copy_data_to_file(s_print_str, s_print_size, s_dst_json_path);
+        }
+        json_memory_free(s_print_str);
+        s_print_str = NULL;
+    }
+    ms[7] = _system_ms_get();
+
+    if (!diswr) {
+        printf("[dom] %d. read=%-5d parse=%-5d format=%-5d write=%-5d unformat=%-5d write=%-5d\n",
+            8, ms[1]-ms[0], ms[2]-ms[1], ms[3]-ms[2], ms[4]-ms[3], ms[6]-ms[5], ms[7]-ms[6]);
+    } else {
+        printf("[dom] %d. read=%-5d parse=%-5d format=%-5d unformat=%-5d\n",
+            8, ms[1]-ms[0], ms[2]-ms[1], ms[3]-ms[2], ms[6]-ms[5]);
+    }
+
+    rjson_dom_free(&dom);
+    read_file_data_free(&data, &size);
+    return 0;
+}
+#endif
 
 int main(int argc, char *argv[])
 {
@@ -431,12 +592,25 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (choice > 7) {
+    if (choice > 8) {
+#if JSON_RAW_APIS_SUPPORT
+        if (strstr(argv[2], ":raw")) {
+            if (!print)
+                return test_raw_parse_repeat(file, choice);
+            else
+                return test_raw_print_repeat(file, choice);
+        }
+#endif
         if (!print)
             return test_reuse_parse_repeat(file, choice);
         else
             return test_reuse_print_repeat(file, choice);
     }
+#if JSON_RAW_APIS_SUPPORT
+    if (choice == 8) {
+        return test_raw_parse_print(file, diswr);
+    }
+#endif
 
     ms[0] = _system_ms_get();
     switch(choice)

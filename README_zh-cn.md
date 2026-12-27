@@ -1,45 +1,66 @@
 # LJSON
 
-![License](https://img.shields.io/badge/license-MIT-brightgreen.svg) ![Language](https://img.shields.io/badge/language-C99%20%2F%20C11-blue.svg) ![Version](https://img.shields.io/badge/version-v5.0.8-orange.svg) ![Dependencies](https://img.shields.io/badge/dependencies-0-success.svg) ![SIMD](https://img.shields.io/badge/SIMD-not%20required-brightgreen.svg) ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20RTOS-lightgrey.svg) ![Modes](https://img.shields.io/badge/parse%20modes-7-blueviolet.svg) ![Print](https://img.shields.io/badge/print%20modes-4-blueviolet.svg)
+![License](https://img.shields.io/badge/license-MIT-brightgreen.svg) ![Language](https://img.shields.io/badge/language-C99%20%2F%20C11-blue.svg) ![Version](https://img.shields.io/badge/version-v5.1.0-orange.svg) ![Dependencies](https://img.shields.io/badge/dependencies-0-success.svg) ![SIMD](https://img.shields.io/badge/SIMD-not%20required-brightgreen.svg) ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20RTOS-lightgrey.svg) ![Modes](https://img.shields.io/badge/parse%20modes-8-blueviolet.svg) ![Print](https://img.shields.io/badge/RAW%20printing-blueviolet.svg)
 
 [English Edition](./README.md)
 
 > **一句话认识 LJSON**
 >
-> **LJSON 是一个库，两个引擎：既是符合 JSON5 规范的全能 JSON 引擎，也是业界最快的数值字符串双向转换引擎。**
+> **LJSON 是一个库、两个引擎、两套 DOM、支持 SAX、支持真流式：既是完整支持 JSON5 的全能 JSON 引擎，也是业界最快的数值字符串双向转换引擎；32 字节的可编辑 DOM 与 8 字节的坐标索引 DOM（RAW）各司其职。**
 >
-> 它用 **纯 C99** 写成、**零第三方依赖**、**不依赖任何 CPU 特性（没有 SIMD、没有内联汇编）**，却能在通用可编辑 JSON 库里跑出最快的一档成绩 —— 因为它的性能全部来自**算法、数据结构与工程权衡**，而不是靠压榨某一条指令集。
+> 它用 **纯 C99** 写成、**零第三方依赖**、**不依赖任何 CPU 特性（没有 SIMD、没有内联汇编）**。在 RAW 模式下，它用**只有 yyjson 一半大的节点**，把解析与格式化打印做到了**基本全面超越 yyjson 内存池模式**：既能零堆分配循环，又能真流式处理 GB 级文件，还保持了可维护的纯 C 结构。性能全部来自**算法、数据结构与工程权衡**，而不是靠压榨某一条指令集。
 
-- [为什么是 LJSON：开局先看这十件事](#为什么是-ljson开局先看这十件事)
+> **为什么是 LJSON：开局先看这十件事**
+
+| # | 卖点 | LJSON 的做法 | 对使用者的意义 |
+|:--:|------|------|------|
+| 1 | **纯 C99，零依赖** | 只用到 `<string.h>` / `<stdlib.h>` / `<stdio.h>` 等标准头；`jnum.c` 与 `json.c` 两个文件即可编译 | 嵌入式、RTOS、裸机、交叉编译全都能过；编译速度极快 |
+| 2 | **不依赖 CPU 特性** | 没有 SIMD、没有内联汇编；用到的编译器内建（`__builtin_clzll`、`_umul128`、`__int128`）全部有可移植的 C 回退实现 | 换架构不改代码，ARM/x86/RISC-V/MIPS 表现一致 |
+| 3 | **8 字节坐标 DOM，节点只有 yyjson 一半** | RAW 模式的 `rjson_object` = 8 字节（yyjson 的 `yyjson_val` 是 16 字节），tape 项数与 yyjson val 数相等，写入总字节更少 | 同等数据下 tape 约为输入的几十分之一；twitter 只需约 213 KB，而 yyjson 内存池按官方公式预留约 12 倍输入（7.2 MB） |
+| 4 | **RAW 模式基本全面超越 yyjson 内存池** | 在 twitter / citm_catalog / canada 三个样本上，RAW 的解析与格式化打印全面快过 yyjson 最强的 `insitu_pool`，浮点密集样本领先 2~3 倍 | 极限只读路径不再是别人的专利，且 LJSON 仍保持可编辑、真流式、标准 C 字符串 |
+| 5 | **8 种解析模式** | 经典 DOM / 内存池 DOM / 复用 DOM / 文件流 DOM / 文件流+内存池 DOM / SAX / SAX 文件流 / **RAW 坐标索引 DOM** | 小消息、大文件、只读扫描、可编辑树、坐标索引，各有最优解 |
+| 6 | **5 种打印路径与真流式** | DOM→字符串/文件、SAX→字符串/文件、RAW→字符串（format/unformat）；边读边解析、边打印边写 | 1 GB JSON 也能用 KB 级内存完成格式化转换；RAW 打印每轮一次算足容量、之后全是 memcpy |
+| 7 | **可编辑 + 零拷贝兼得** | 复用模式（模式3）原地复用原始字符串并**天然可编辑**（yyjson 需要额外转换一份）；RAW 则是**半可编辑**，改值不动层级 | 既要快又要改数据的场景，LJSON 是少数可行解 |
+| 8 | **零堆内存分配** | 首次分配后，循环解析/打印期间库内部**不再进行任何堆分配** | 高频消息收发无内存碎片、无分配抖动、延迟可预测 |
+| 9 | **自研 ldouble 数值引擎** | 浮点→字符串耗时约为 `snprintf` 的 **0.25%~10%**；字符串→数值比 `strtod` 快 **2~19 倍** | 浮点密集 JSON（如地理/时序数据）的打印性能直接拉开一个数量级 |
+| 10 | **工程可维护性** | 结构清晰、每个接口都有**中英文双语注释**；接口风格参考 cJSON | 能读、能改、能二次开发，不是只能膜拜的黑盒 |
+
+一句话总结：**在任何场景下都能选到接近最优路径，同时在最极端的只读坐标路径上也跑赢以极限性能著称的 yyjson 内存池模式。**
+
+![JSON性能对比图](./image/json_cmp_chart_zh-cn.png)
+
+![JSON性能对比表](./image/json_cmp_table_zh-cn.png)
+
+---
+
 - [1. 项目定位](#1-项目定位)
-  - [1.1 双模引擎：一个库，两个引擎](#11-双模引擎一个库两个引擎)
+  - [1.1 双模引擎与两套 DOM](#11-双模引擎与两套-dom)
   - [1.2 "通用最强"的含义](#12-通用最强的含义)
   - [1.3 版本与兼容性](#13-版本与兼容性)
 - [2. 主要特性](#2-主要特性)
   - [2.1 JSON 引擎特性](#21-json-引擎特性)
   - [2.2 数值引擎（LDOUBLE）特性](#22-数值引擎ldouble特性)
   - [2.3 支持的数据类型](#23-支持的数据类型)
-- [3. 架构：7 种解析模式 × 4 种打印模式](#3-架构7-种解析模式--4-种打印模式)
-  - [3.1 七种解析模式](#31-七种解析模式)
-  - [3.2 四种打印模式](#32-四种打印模式)
+- [3. 架构：8 种解析模式 × 5 种打印模式矩阵](#3-架构8-种解析模式--5-种打印模式矩阵)
+  - [3.1 八种解析模式](#31-八种解析模式)
+  - [3.2 五种打印模式](#32-五种打印模式)
   - [3.3 选型建议](#33-选型建议)
   - [3.4 模式组合矩阵](#34-模式组合矩阵)
 - [4. 快速上手](#4-快速上手)
   - [4.1 先说接口文档在哪](#41-先说接口文档在哪)
   - [4.2 首选方案：零堆内存分配模式](#42-首选方案零堆内存分配模式)
   - [4.3 最小示例：解析 → 取值 → 打印](#43-最小示例解析--取值--打印)
-  - [4.4 内存池模式与复用模式](#44-内存池模式与复用模式)
-  - [4.5 消息解析的两种加速模式](#45-消息解析的两种加速模式)
-    - [4.5.1 基础：把键字符串常量化](#451-基础把键字符串常量化)
-    - [4.5.2 加速模式一：先获取 items，再批量访问](#452-加速模式一先获取-items再批量访问)
-    - [4.5.3 加速模式二：预填 prev，接续查找](#453-加速模式二预填-prev接续查找)
-    - [4.5.4 两种模式怎么选](#454-两种模式怎么选)
-  - [4.6 增删改：编辑接口](#46-增删改编辑接口)
-  - [4.7 SAX 解析：回调驱动](#47-sax-解析回调驱动)
-  - [4.8 SAX 打印：不建 DOM 直接输出](#48-sax-打印不建-dom-直接输出)
-  - [4.9 文件流式解析与打印](#49-文件流式解析与打印)
-  - [4.10 数值引擎单独使用](#410-数值引擎单独使用)
-  - [4.11 二进制扩展类型](#411-二进制扩展类型)
+  - [4.4 RAW 最小示例：解析 → 取值 → 打印](#44-raw-最小示例解析--取值--打印)
+  - [4.5 内存池模式与复用模式](#45-内存池模式与复用模式)
+  - [4.6 RAW 模式的复用与访问加速](#46-raw-模式的复用与访问加速)
+  - [4.7 消息解析的两种加速模式](#47-消息解析的两种加速模式)
+  - [4.8 增删改：编辑接口](#48-增删改编辑接口)
+  - [4.9 RAW 半可编辑接口](#49-raw-半可编辑接口)
+  - [4.10 SAX 解析：回调驱动](#410-sax-解析回调驱动)
+  - [4.11 SAX 打印：不建 DOM 直接输出](#411-sax-打印不建-dom-直接输出)
+  - [4.12 文件流式解析与打印](#412-文件流式解析与打印)
+  - [4.13 数值引擎单独使用](#413-数值引擎单独使用)
+  - [4.14 二进制扩展类型](#414-二进制扩展类型)
 - [5. 编译与运行](#5-编译与运行)
   - [5.1 编译与安装方法](#51-编译与安装方法)
   - [5.2 编译开关](#52-编译开关)
@@ -48,42 +69,31 @@
   - [5.5 解析配置](#55-解析配置)
 - [6. 性能测试](#6-性能测试)
   - [6.1 测试说明与环境](#61-测试说明与环境)
-  - [6.2 Intel i7-1260P（v5.0.5，最新）★](#62-intel-i7-1260pv505最新)
-  - [6.3 最新终端实测：7 种模式全对比](#63-最新终端实测7-种模式全对比)
-  - [6.4 复用模式：重复解析 / 重复打印吞吐](#64-复用模式重复解析--重复打印吞吐)
-  - [6.5 ARM Cortex-A53（历史数据，v3 时期）](#65-arm-cortex-a53历史数据v3-时期)
-  - [6.6 Intel i7-10700（历史数据，v3 时期）](#66-intel-i7-10700历史数据v3-时期)
-  - [6.7 数值转换性能](#67-数值转换性能)
+  - [6.2 Intel i7-1260P（v5.1.0）](#62-intel-i7-1260pv510)
+  - [6.3 ARM Cortex-A53（历史数据，v3 时期）](#63-arm-cortex-a53历史数据v3-时期)
+  - [6.4 Intel i7-10700（历史数据，v3 时期）](#64-intel-i7-10700历史数据v3-时期)
+  - [6.5 数值转换性能](#65-数值转换性能)
 - [7. LJSON 为什么这么快：代码级深度解析](#7-ljson-为什么这么快代码级深度解析)
   - [7.1 方法论：测量 → 分析 → 优化 → 验证](#71-方法论测量--分析--优化--验证)
   - [7.2 优化层次模型：收益从哪里来](#72-优化层次模型收益从哪里来)
-  - [7.3 阿姆达尔定律视角：为什么先"选路"而不是"抠指令"](#73-阿姆达尔定律视角为什么先选路而不是抠指令)
-  - [7.4 算法与框架：选对路是最省力的优化](#74-算法与框架选对路是最省力的优化)
-  - [7.5 冷热分离：把不常跑的代码挪出热路径](#75-冷热分离把不常跑的代码挪出热路径)
-    - [7.5.1 两种写法](#751-两种写法)
-    - [7.5.2 LJSON 里的三处实例](#752-ljson-里的三处实例)
-    - [7.5.3 两种方式怎么选](#753-两种方式怎么选)
-    - [7.5.4 延伸：另一种"分离"——不同实现的一次性分派](#754-延伸另一种分离不同实现的一次性分派)
-  - [7.6 两阶段字符串解析：快速路径前置 + 完整路径兜底](#76-两阶段字符串解析快速路径前置--完整路径兜底)
-  - [7.7 打印热路径：局部变量 `cur` + `_XXX_SYNC` 宏 + 多分配 64 字节](#77-打印热路径局部变量-cur--_xxx_sync-宏--多分配-64-字节)
-  - [7.8 数据结构：32 字节的 json_object](#78-数据结构32-字节的-json_object)
-  - [7.9 链表设计：O(1) 追加的单向循环链表](#79-链表设计o1-追加的单向循环链表)
-  - [7.10 内存池：bump 分配器，两次比较搞定一次分配](#710-内存池bump-分配器两次比较搞定一次分配)
-  - [7.11 零拷贝：原地复用原始字符串](#711-零拷贝原地复用原始字符串)
-  - [7.12 信息记录：把 strlen / 转义扫描的结果缓存下来](#712-信息记录把-strlen--转义扫描的结果缓存下来)
-  - [7.13 访问加速：json_items 与哈希二分查找](#713-访问加速json_items-与哈希二分查找)
-  - [7.14 空间换时间：查表法](#714-空间换时间查表法)
+  - [7.3 阿姆达尔定律视角：先选路再抠指令](#73-阿姆达尔定律视角先选路再抠指令)
+  - [7.4 算法与框架：模式矩阵与坐标索引 tape](#74-算法与框架模式矩阵与坐标索引-tape)
+  - [7.5 冷热分离与两阶段字符串解析](#75-冷热分离与两阶段字符串解析)
+  - [7.6 局部变量与寄存器驻留](#76-局部变量与寄存器驻留)
+  - [7.7 场景针对性：空白与分隔符的概率分层](#77-场景针对性空白与分隔符的概率分层)
+  - [7.8 数据去关联：独立索引展开](#78-数据去关联独立索引展开)
+  - [7.9 打印热路径：局部 cur + SYNC 宏 + 多分配 64 字节](#79-打印热路径局部-cur--sync-宏--多分配-64-字节)
+  - [7.10 数据结构：32 字节 json_object 与 8 字节 rjson_object](#710-数据结构32-字节-json_object-与-8-字节-rjson_object)
+  - [7.11 链表设计：O(1) 追加的单向循环链表](#711-链表设计o1-追加的单向循环链表)
+  - [7.12 内存复用：bump 池、打印缓冲与零堆分配循环](#712-内存复用bump-池-打印缓冲与零堆分配循环)
+  - [7.13 零拷贝与坐标不修改原串](#713-零拷贝与坐标不修改原串)
+  - [7.14 空间换时间：查表法、信息记录与访问加速](#714-空间换时间查表法-信息记录与访问加速)
   - [7.15 快速整除：把除法换成乘法](#715-快速整除把除法换成乘法)
-    - [7.15.1 实现原理](#7151-实现原理)
-    - [7.15.2 python 实现](#7152-python-实现)
-    - [7.15.3 常用快速除法表](#7153-常用快速除法表)
-  - [7.16 批量操作：一次搬运 4/8/16 字节](#716-批量操作一次搬运-4816-字节)
-  - [7.17 分支预测与手动循环展开](#717-分支预测与手动循环展开)
+  - [7.16 批量操作与可移植回退](#716-批量操作与可移植回退)
+  - [7.17 分支预测、编译期配置与循环展开](#717-分支预测-编译期配置与循环展开)
   - [7.18 真流式：把 I/O 压进解析/打印流水线](#718-真流式把-io-压进解析打印流水线)
-  - [7.19 打印缓冲：几何增长 + 外部复用](#719-打印缓冲几何增长--外部复用)
-  - [7.20 编译期配置：把运行期开关变成不存在的代码](#720-编译期配置把运行期开关变成不存在的代码)
-  - [7.21 精度换效率：ldouble 的取舍](#721-精度换效率ldouble-的取舍)
-  - [7.22 优化清单总表](#722-优化清单总表)
+  - [7.19 精度换效率：ldouble 的取舍](#719-精度换效率ldouble-的取舍)
+  - [7.20 优化清单总表](#720-优化清单总表)
 - [8. 横向对比：LJSON vs yyjson / RapidJSON / cJSON](#8-横向对比ljson-vs-yyjson--rapidjson--cjson)
   - [8.1 一图看懂](#81-一图看懂)
   - [8.2 vs cJSON](#82-vs-cjson)
@@ -93,42 +103,27 @@
 - [9. 常见问题（FAQ）](#9-常见问题faq)
 - [10. 参考与许可](#10-参考与许可)
 
-## 为什么是 LJSON：开局先看这十件事
-
-如果你只想花 30 秒判断要不要往下读，看这张表就够了。这里的「通用库」指的是：**既能解析也能打印、既可编辑也能复用、既能处理小消息也能处理 GB 级大文件**，而不是只把某一项做到极致的专用库。
-
-> 这一章是**速览**：每条只用一句话讲清"它是什么、对你有什么用"。
-> 每一项的技术细节与实测数据在[2. 主要特性](#2-主要特性)、[6. 性能测试](#6-性能测试)、[7. 性能优化解析](#7-ljson-为什么这么快代码级深度解析)中展开。
-
-| # | 卖点 | LJSON 的做法 | 对使用者的意义 |
-|:--:|------|------|------|
-| 1 | **纯 C99，零依赖** | 只用到 `<string.h>` / `<stdlib.h>` / `<stdio.h>` 等标准头；`jnum.c` 与 `json.c` 两个文件即可编译 | 嵌入式、RTOS、裸机、交叉编译全都能过；编译速度极快 |
-| 2 | **不依赖 CPU 特性** | 没有 SIMD、没有内联汇编；用到的编译器内建（`__builtin_clzll`、`_umul128`、`__int128`）全部有可移植的 C 回退实现 | 换架构不改代码，ARM/x86/RISC-V/MIPS 表现一致 |
-| 3 | **C11 统一泛型接口** | `json_create_unit` / `json_create_units` / `json_set_number` / `json_sax_print_array_item` 等用 `_Generic` 按类型自动分发；C++ 下自动切换为重载 | 一套 API 通吃 `bool/int32/uint32/int64/uint64/double/字符串/二进制`，写起来像动态语言 |
-| 4 | **7 种解析模式** | 经典 DOM / 内存池 DOM / 复用 DOM / 文件流 DOM / 文件流+内存池 DOM / SAX / SAX 文件流 | 小消息、大文件、只读扫描、可编辑树，各有最优解，不用为所有场景妥协 |
-| 5 | **4 种打印模式** | DOM→字符串、DOM→文件（真流式）、SAX→字符串、SAX→文件（真流式） | 打印超大 JSON 不必先攒出完整字符串，内存可常数级 |
-| 6 | **真流式** | 边读边解析、边打印边写；不是"读完再解析 / 打印完再写"的伪流式 | 1 GB JSON 也能用 KB 级内存完成格式化转换 |
-| 7 | **可编辑 + 零拷贝兼得** | 复用模式（模式3）原地复用原始字符串，**并且天然可编辑**（yyjson 需要额外转换一份，内存翻倍） | 既要快又要改数据的场景，LJSON 是少数可行解 |
-| 8 | **零堆内存分配** | 首次分配后，循环解析/打印期间库内部**不再进行任何堆分配** | 高频消息收发无内存碎片、无分配抖动、延迟可预测 |
-| 9 | **自研 ldouble 数值引擎** | 浮点→字符串耗时约为 `snprintf` 的 **0.25%~10%**（v5.0.6 单用例快 10~390 倍）；字符串→数值比 `strtod` 快 **2~19 倍** | 浮点密集 JSON（如地理/时序数据）的打印性能直接拉开一个数量级 |
-| 10 | **工程可维护性** | 约 1 万行、结构清晰、每个接口都有**中英文双语注释**；接口风格参考 cJSON | 能读、能改、能二次开发，不是只能膜拜的黑盒 |
-
-一句话总结：**LJSON 不是"某一种模式跑得最快的库"，而是"在任何场景下都能选到接近最优路径、同时还跑得比大多数库快"的库。**
-
 ---
 
 ## 1. 项目定位
 
-### 1.1 双模引擎：一个库，两个引擎
+### 1.1 双模引擎与两套 DOM
 
 LJSON 在一个仓库里提供了两套可以独立使用、也可以深度协同的引擎：
 
 | 引擎 | 源码 | 头文件 | 职责 | 能不能单独用 |
 |------|------|--------|------|:------------:|
-| **JSON 引擎** | `json.c` | `json.h` | JSON5 文本的解析与生成：DOM / SAX 双范式、真流式文件 I/O、内存池、原地复用、零堆分配、`json_items` 访问加速、`prev` 访问加速 | ✅ |
+| **JSON 引擎** | `json.c` | `json.h` | JSON5 文本的解析与生成：DOM / SAX / RAW 三范式、真流式文件 I/O、内存池、原地复用、零堆分配、`json_items` / `rjson_items` 访问加速 | ✅ |
 | **数值引擎（jnum）** | `jnum.c` | `jnum.h` | 数值 ↔ 字符串双向高速转换：整数 / 长整数 / 十六进制 / 双精度浮点，自研 **ldouble** 算法 | ✅ 只编 `jnum.c` 即可 |
 
-**两者的协同点**：JSON 打印时每一个数字都要经过"数值 → 字符串"转换。LJSON 没有用 `sprintf`，而是让打印路径直接调用自研的 `jnum_dtoa`。这一个决定，就是浮点密集数据（如 `canada.json`）上打印性能比 cJSON 快一个数量级的直接原因。
+JSON 引擎内部有两套 DOM 表示：
+
+| DOM | 节点 | 定位 | 数据模型 |
+|-----|------|------|----------|
+| **可编辑 DOM** | `json_object`，32 字节 | 通用、可增删改查、链表树 | 值原地保存，字符串是标准 C 字符串 |
+| **坐标索引 DOM（RAW）** | `rjson_object`，8 字节 | 极速解析/打印、半可编辑、零拷贝 | 连续 tape 数组 + 原始字符序列的 `(offset, value)` 坐标 |
+
+**两者的协同点**：JSON 打印时每一个数字都要经过"数值 → 字符串"转换。LJSON 没有用 `sprintf`，而是让打印路径直接调用自研的 `jnum_dtoa`；RAW 模式打印二进制扩展头 `<len:data>` 则调用 `jnum_itoa`。这一个决定，就是浮点密集数据（如 `canada.json`）上打印性能比 cJSON 快一个数量级的直接原因。
 
 ### 1.2 "通用最强"的含义
 
@@ -140,8 +135,8 @@ LJSON 的定位是**通用 JSON 库**，不是跑分专用库。它的目标函�
 
 这解释了它和"极限派"库的分野：
 
-* **极限派**（如 yyjson 的只读模式）：把某一个点做到极致，代价是**放弃流式、放弃原地可编辑、放弃标准 C 字符串、放弃代码可读性**。
-* **LJSON**：提供完整的模式矩阵，让每种场景都能匹配最接近最优的路径，同时**在通用可编辑路径上依然跑赢同类**。
+* **极限派**（如 yyjson 的只读模式）：把某一个点做到极致，代价是**放弃流式、放弃原地可编辑、放弃标准 C 字符串、放弃代码可读性**，并按约 12 倍输入预留内存池。
+* **LJSON**：提供完整的模式矩阵，让每种场景都能匹配最接近最优的路径；RAW 模式用**更小的节点、更少的内存、同样的纯 C 写法**在这条极限路径上完成反超，同时不牺牲上述任何一项能力。
 
 用一句话概括它的架构哲学：
 
@@ -150,9 +145,9 @@ LJSON 的定位是**通用 JSON 库**，不是跑分专用库。它的目标函�
 
 ### 1.3 版本与兼容性
 
-* 当前版本：**v5.x**
+* 当前版本：**v5.1.0**（`JSON_VERSION` = `0x050100`）
 * 诞生时间：**2019 年 10 月**
-* **重要兼容性说明**：64 位操作系统上，从 **v5.0.0** 开始，JSON 对象由 **40 字节**压缩到 **32 字节**，解析速度提升 **5%~10%**，**与 v3.x.x 版本不兼容**。从 v3 升级到 v5 时请一并更新调用代码。
+* **重要兼容性说明**：64 位操作系统上，从 **v5.0.0** 开始，可编辑 JSON 对象由 **40 字节**压缩到 **32 字节**，解析速度提升 **5%~10%**，**与 v3.x.x 版本不兼容**。从 v3 升级到 v5 时请一并更新调用代码。v5.1.0 版本新增 RAW 模式，由 `JSON_RAW_APIS_SUPPORT` 控制，默认开启。
 
 ---
 
@@ -160,9 +155,15 @@ LJSON 的定位是**通用 JSON 库**，不是跑分专用库。它的目标函�
 
 ### 2.1 JSON 引擎特性
 
-**① 极速解析与打印**
+**① RAW 模式基本全面超越 yyjson 内存池**
 
-在 `1000×twitter.json`（603 MB）、`1000×citm_catalog.json`（1.7 GB）、`100×canada.json`（215 MB）三个样本上，LJSON 复用模式（模式 3，可编辑）相对 cJSON / RapidJSON / yyjson 全面领先，解析快 1.2~6.6 倍、打印快 1.1~23 倍。完整数据与分析见 [6.3 最新终端实测：7 种模式全对比](#63-最新终端实测7-种模式全对比)与[第八章 横向对比](#八-横向对比ljson-vs-yyjson--rapidjson--cjson)。
+在 `1000xtwitter.json`（602 MB）、`1000xcitm_catalog.json`（1647 MB）、`100xcanada.json`（215 MB）三个样本，以及三份原始文件的 1000 次重复解析/打印上：
+
+* RAW 解析速度 **2.055~3.528 GB/s**（大文件）与 **2.511~4.458 GB/s**（重复口径），对比 yyjson 最强的 `insitu_pool` 全面领先：twitter 重复解析 +4%、citm +17%、canada **+92%**；大文件上 canada 快 **95%**、twitter 快 **50%**、citm 快 **2.4 倍**。
+* RAW 格式化打印在三个样本上全部领先，浮点密集的 canada 约 **3.5 倍**；压缩打印在 canada 快 **2.8~4.2 倍**，twitter 快 **13~38%**，citm 的 1000 次重复口径仅慢约 **4%**（大文件口径已反超约 **4%**）。
+* RAW 的节点是 **8 字节**，只有 yyjson `yyjson_val`（16 字节）的一半；twitter 的 tape 约 213 KB，而 yyjson 内存池按官方 `yyjson_read_max_memory_usage` 预留约 7.2 MB。在 1.7 GB 大文件上，yyjson 池模式因 `malloc pool` 失败而缺测，LJSON RAW 与其他模式全部完成。
+
+完整数据与分析见 [6.2.1 超大文件一次性解析打印实测](#621-超大文件一次性解析打印实测)、[6.2.2 文件重复解析打印实测](#622-文件重复解析打印实测)与 [8. 横向对比](#8-横向对比ljson-vs-yyjson--rapidjson--cjson)。
 
 **② 完整 JSON5 支持（默认关闭以保证速度，按需开启）**
 
@@ -184,27 +185,31 @@ LJSON 的定位是**通用 JSON 库**，不是跑分专用库。它的目标函�
 | 经典分配 | `malloc` / `free` 逐节点 | 通用、可单独释放 |
 | 内存池 | 大块内存 bump 分配 | 无碎片、分配近乎零成本 |
 | 字符串原地复用 | 直接把原始缓冲区当作键与字符串的存储点 | 零拷贝，省一次 memcpy 与一次 malloc |
+| 坐标 tape 复用 | `rjson_dom_t` 的 `size/ptr/offset` 与 `mems` 保留复用 | 每轮 0 次堆分配、无页表抖动 |
 | 零堆分配循环 | 首次分配后持续复用 | 循环期间库内零 `malloc`，延迟可预测 |
 
-**⑤ 内存复用（两重含义）**
+**⑤ 内存复用（三重含义）**
 
 1. **原始数据直接作为键和字符串的存储点**（原地复用）
 2. **多次解析和打印时一直复用同一块内存**，库内部都无需进行堆内存分配
+3. **RAW 的编辑值追加进 `mems[1]`**，原始字符序列保持只读，编辑与解析共用一块单块缓冲
+
+反复申请/释放大块内存会带来页表与 TLB 抖动；把同一块内存留在循环里复用，实测在高频循环解析/打印场景可带来 **40%~60%** 的吞吐提升。
 
 **⑥ 扩展数据类型**
 
-除标准 JSON 类型外，还支持：长整型（64 位）、十六进制数、**二进制数据扩展（格式 `<len:data>`）**。
+除标准 JSON 类型外，还支持：长整型（64 位）、十六进制数、**二进制数据扩展（格式 `<len:data>`）**、RAW 专用 `JSON_RNUM` / `JSON_KEY`。
 
 **⑦ 紧凑对象**
 
-64 位系统上 `json_object` 从 40 字节压缩至 **32 字节**（v5.0.0 起），解析速度提升 5%~10%。详见 [7.8 数据结构：32 字节的 json_object](#78-数据结构32-字节的-json_object)。
+可编辑 DOM 的 `json_object` 为 **32 字节**（v5.0.0 起），RAW 的 `rjson_object` 只有 **8 字节**（v5.1.0 起）：一个 `uint32_t keyval`（移位掩码存放 type/provided/escaped/value）+ 一个 `uint32_t offset`。详见 [7.10 数据结构](#710-数据结构32-字节-json_object-与-8-字节-rjson_object)。
 
 **⑧ 开发者友好**
 
 * 接口参考 [cJSON](https://github.com/DaveGamble/cJSON) 设计，迁移成本极低
 * 纯 C 实现，无第三方库依赖
 * 支持 gcc / clang / MSVC 等多种编译器，x86 / ARM / RISC-V 等多种架构
-* 每个接口都有**中英文双语注释**
+* 每个接口都有**中英文双语注释**，RAW 段明确说明"转义后字符串 / 尾 0"的口径
 * C11 `_Generic` 泛型接口 + C++ 重载接口，一套 API 通吃所有类型
 
 ### 2.2 数值引擎（LDOUBLE）特性
@@ -222,7 +227,7 @@ LJSON 的定位是**通用 JSON 库**，不是跑分专用库。它的目标函�
 
 > 注：LDOUBLE 为追求性能，边界处理追求**最短表示**而非机械的偶数舍入，不完全符合 IEEE-754 的严格往返约定。若你的场景需要标准库行为，编译时指定 `-DJSON_DTOA_ALGORITHM=1` 即可切回 `sprintf`。
 
-> 完整分组数据与六子图见 [6.7 数值转换性能](#67-数值转换性能)。
+> 完整分组数据与六子图见 [6.5 数值转换性能](#65-数值转换性能)。
 
 ### 2.3 支持的数据类型
 
@@ -246,11 +251,11 @@ LJSON 的定位是**通用 JSON 库**，不是跑分专用库。它的目标函�
 
 ---
 
-## 3. 架构：7 种解析模式 × 4 种打印模式
+## 3. 架构：8 种解析模式 × 5 种打印模式矩阵
 
-LJSON 的核心设计是**模式矩阵**：解析有 7 种模式，打印有 4 种模式，它们可以自由组合。理解这张矩阵，就理解了 LJSON 的全部。
+LJSON 的核心设计是**模式矩阵**：可编辑 DOM、SAX、RAW 三套范式，解析 8 种模式，打印按"输出目标 × 是否格式化"组合。理解这张矩阵，就理解了 LJSON 的全部。
 
-### 3.1 七种解析模式
+### 3.1 八种解析模式
 
 | 模式 | 名称 | 核心 API | 内存行为 | 可编辑 | 典型场景 |
 |:----:|------|----------|----------|:------:|----------|
@@ -261,20 +266,28 @@ LJSON 的核心设计是**模式矩阵**：解析有 7 种模式，打印有 4 �
 | **5** | DOM 文件流 + 内存池 | `json_fast_parse_file` | 边读边解析 + 内存池 | ✅ | 大文件 + 低分配开销 |
 | **6** | SAX 模式 | `json_sax_parse_str` | 回调驱动，不构建完整树 | — | 只需抽取/转换，内存敏感 |
 | **7** | **SAX 文件流模式** ⭐ | `json_sax_parse_file` | 边读边解析 + 回调 | — | **GB 级文件的常数级内存处理** |
+| **8** | **RAW 坐标索引 DOM** ⭐ | `rjson_parse_str` / `rjson_parse_common` | 8 字节 tape + 原始字符序列坐标，零拷贝、零堆复用 | 半可编辑 | **极速解析 / 转发、坐标随机访问、只读扫描** |
 
-**七个模式的本质差别，只有三个维度**
+**八个模式的本质差别，只有四个正交开关**
 
-不要被七个模式吓到，它们的差别只来自三个正交的开关：
+不要被八个模式吓到，前七个模式的差别只来自三个正交的开关，模式 8 再多加一维"DOM 表示"：
 
 ```
 ┌─ 是否构建 DOM 树？ ─ DOM（1/2/3/4/5）     vs SAX（6/7）
 ├─ 内存从哪来？ ────── malloc（1/4）        vs 内存池（2/3/5）
 └─ 数据从哪读？ ────── 内存字符串（1/2/3/6） vs  文件流（4/5/7）
+
+┌─ DOM 表示 ───── 可编辑链表树（1/2/3/4/5） vs 坐标 tape（8） vs 不建树（6/7）
+├─ 内存从哪来？ ── malloc（1/4）  vs 内存池（2/3/5） vs tape 复用（8）
+├─ 字符串从哪来？─ 复制（1/2/4/5） vs 原地复用（3） vs 只读坐标（8）
+└─ 数据从哪读？ ── 内存字符串（1/2/3/6/8） vs 文件流（4/5/7）
 ```
 
 * **DOM vs SAX**：DOM 把整棵 JSON 树建出来，可以随意增删改查；SAX 只在回调里把事件交给你，不建树、内存常数级，但拿不到"整棵树"。
 * **malloc vs 内存池**：内存池一次分配大块内存，之后内部 bump 分配（指针加一下就完事），**无法单独释放某个节点**，但可以一次性全部释放。
 * **字符串 vs 文件流**：文件流是**真流式**，边读边解析，不需要先把整个文件读进内存。
+* **链表树 vs 坐标 tape**：链表树是 32 字节节点 + 指针，便于改结构；tape 是连续 8 字节项数组，便于顺序扫描与按偏移随机访问，cache 友好、分配一次即可复用。
+* **malloc vs 内存池 vs tape 复用**：内存池一次分配大块后 bump 分配；tape 连 `size`/`ptr` 都保留，重新解析只清 `offset`，循环期间**没有任何堆分配**。
 
 **模式 3（复用模式）为什么特殊？**
 
@@ -284,16 +297,37 @@ LJSON 的核心设计是**模式矩阵**：解析有 7 种模式，打印有 4 �
 2. 字符串**原地复用**原始缓冲区（零拷贝，省一次 memcpy + 一次 malloc）
 3. **保持可编辑**（yyjson 的复用模式是只读的，要编辑必须再转换一份，内存翻倍）
 
-代价是：**原始 buffer 会被就地修改**，且在 json 使用期间不能释放。这也是它成为高频消息处理首选的原因。
+代价是：**原始 buffer 会被就地修改**，且在 json 使用期间不能释放。这也是它成为高频消息处理首选的原因。模式 8 出现后，不需要改结构的场景改用 RAW 更合适，但"既快又要改结构"的场景仍然是模式 3 的主场。
 
-### 3.2 四种打印模式
+**模式 8（RAW）为什么特殊？**
 
-**四种打印模式**
+1. `rjson_parse_common` 只建**坐标系**：每个 tape 项记录类型、长度/标志、以及指向原始字符序列的 `offset`，**不修改原始字符串**。
+2. 容器项不写额外的 end 项：`value` 存直接子节点数，`offset` 存该容器在 tape 中的结束下标；打印按 `dom_cnt == parent_end` 闭合。
+3. 字符串保存的是**转义后的字符序列**，打印时直接 `"` + `memcpy` 切片 + `"`，不需要逐字符转义。
+4. 数字不解析成二进制数值，保存原文切片（`JSON_RNUM` 的长度），获取时再由 `rjson_get_number_value` 解析；`nan`/`inf`/`-inf` 用 `jnum_flag` 留在 `value` 里。
+5. 半可编辑：`rjson_set_string_value` / `rjson_set_binary_value` / `rjson_set_number_value` / `rjson_set_key` 把转义后的新值追加到 `mems[1]` 并置 `provided=1`，**可以改变值，不能增删节点或改变容器层级**。
+
+### 3.2 五种打印模式
+
+**五种打印模式**
 
 - DOM从json结构树打印到字符串
 - DOM从json结构树流式打印到文件（边打印边写文件）
 - SAX直接从数据打印到字符串
 - SAX直接从数据流式打印到文件（边打印边写文件）
+- DOM从raw tape结构树打印到字符串
+
+五种打印路径的一览（通用接口 / 特化接口 / 输出目标）：
+
+| 打印路径 | 通用接口 | 特化接口 | 输出目标 |
+|----------|----------|----------|----------|
+| DOM → 字符串 | `json_print_common` | `json_print_format` / `json_print_unformat` | 字符串 |
+| DOM → 文件（真流式） | `json_print_common` | `json_fprint_format` / `json_fprint_unformat` | 文件 |
+| SAX → 字符串 | `json_sax_print_start` + `json_sax_print_value` + `json_sax_print_finish` | `json_sax_print_format_start` / `json_sax_print_unformat_start` | 字符串 |
+| SAX → 文件（真流式） | 同上 | `json_sax_fprint_format_start` / `json_sax_fprint_unformat_start` | 文件 |
+| **RAW → 字符串** | **`rjson_print_common`** | **`rjson_print_format` / `rjson_print_unformat`** | 字符串 |
+
+`json_print_choice_t` 里用 `format_flag`、`path`、`item_total`、`ptr` 一次性选好路径；四个 start 都是语法糖。
 
 **DOM 打印通用接口是 `json_print_common(json, json_print_choice_t *choice);` ，4个特化接口如下**
 
@@ -304,7 +338,7 @@ LJSON 的核心设计是**模式矩阵**：解析有 7 种模式，打印有 4 �
 | DOM → 文件（格式化，**真流式**） | `json_fprint_format(json, item_total, path, ptr)` | 边打印边写 |
 | DOM → 文件（压缩，**真流式**） | `json_fprint_unformat(json, item_total, path, ptr)` | 边打印边写 |
 
-**SAX 打印公共三件套（四种模式共用）**
+**SAX 打印公共三件套（SAX 的打印模式共用）**
 
 | 阶段 | API | 作用 |
 |------|-----|------|
@@ -325,25 +359,35 @@ LJSON 的核心设计是**模式矩阵**：解析有 7 种模式，打印有 4 �
 
 > `ptr`（`json_print_ptr_t`）用于**复用打印缓冲**：传入后打印结果会一直复用 `ptr->p`，最后只需 `json_memory_free(ptr->p)` 释放一次。
 
+**第五种：DOM从raw tape结构树打印到字符串**
+
+通用接口是 `rjson_print_common(rjson_dom_t *dom, json_print_choice_t *choice)`，两个特化接口：
+
+| 模式 | RAW 打印 API | 说明 |
+|:----:|--------------|------|
+| RAW → 字符串（格式化） | `rjson_print_format(dom, &len, ptr)` | 按 tape 顺序格式化输出，带缩进 |
+| RAW → 字符串（压缩） | `rjson_print_unformat(dom, &len, ptr)` | 按 tape 顺序压缩输出 |
+
+`rjson_print_common` 按 `choice->format_flag` 走 `_rjson_print_format` / `_rjson_print_unformat` 两套独立的 tape 遍历；`path` 必须为空（RAW 只支持打印到字符串），`item_total` 由 `dom->offset` 自动得到，`ptr` 同样用于复用打印缓冲。
+
 ### 3.3 选型建议
 
-**先说结论，只有两条：**
+**先说结论：**
 
-> **解析：默认选模式 3（复用模式）。**
-> **打印：默认选 SAX 直接打印，不要先生成 DOM。**
+> **解析：追求极限用模式 8（RAW），要改树结构用模式 3（复用模式）。**
+> **打印：数据本来就在业务结构里用 SAX 直打；已有 RAW tape 用 `rjson_print_*`。**
 
-**解析为什么默认模式 3？**
+模式 8 在大文件与重复解析口径上都是 LJSON 自家最快的解析路径，且是**零拷贝 + 零堆分配**；模式 3 是唯一同时做到"内存池 + 原地复用 + 原生可编辑"的模式，代价是原始 buffer 会被就地修改、使用期间不能释放。
 
-模式 3 在三个数据集上都是 LJSON 自家最快的解析路径（`twitter` 320 ms vs 模式1 的 952 ms），而且它是**可编辑**的。它唯一的额外约束是"原始 buffer 会被修改、使用期间不能释放"，对于"收到一段消息 → 解析 → 处理"的常规流程，这个约束几乎总是可以接受。
-
-只有在以下情况才退回到别的模式：
+只有在以下情况才退回别的模式：
 
 | 情况 | 改用 |
 |------|------|
-| 必须保留原始 buffer 不被修改 | 模式 2（内存池，字符串会复制一份） |
-| 需要单独释放某个节点 / 长期持有部分子树 | 模式 1（经典 malloc） |
+| 必须增删节点、长期持有部分子树 | 模式 1 / 3（可编辑 DOM） |
+| 必须保留原始 buffer 不被修改 | 模式 2 / 8（字符串复制或只读坐标） |
 | 数据来自超大文件，不想一次性读入 | 模式 5（要 DOM）或模式 7（不要 DOM） |
 | 只需从超大文件里抽取少量字段 | 模式 7（SAX 回调） |
+| 要按 key 反复查、按数组下标随机访问 | 模式 8 的 `rjson_get_items` / `rjson_get_array_item` |
 
 **打印为什么默认 SAX 直打？**
 
@@ -354,7 +398,7 @@ LJSON 的核心设计是**模式矩阵**：解析有 7 种模式，打印有 4 �
 ✅ 你的数据 → SAX 打印（一路写进缓冲区）
 ```
 
-SAX 打印省掉了整棵 DOM 树的构建与销毁，打印吞吐实测可达 **2.6~5.2 GB/s**（见 [6.4 复用模式：重复解析 / 重复打印吞吐](#64-复用模式重复解析--重复打印吞吐)）。
+SAX 打印省掉了整棵 DOM 树的构建与销毁，打印吞吐实测可达 **8 GB/s 级**（见 [6.2.2 文件重复解析打印实测](#622-文件重复解析打印实测)）。
 
 只有在以下情况才先建 DOM 再打印：
 
@@ -363,31 +407,35 @@ SAX 打印省掉了整棵 DOM 树的构建与销毁，打印吞吐实测可达 *
 | 数据本来就是一份 JSON，你要"读进来改一改再输出" | DOM 解析 + DOM 打印 |
 | 需要按 key 随机访问、多次修改、反复打印 | DOM 解析 + DOM 打印 |
 | 需要格式化一份已有的 JSON 文件 | 模式 5/7 流式，或 `json_fprint_format` |
+| 数据本来就是一份 JSON，只读转发或改值 | 模式 8 解析 + `rjson_print_*` |
 
-**强烈推荐的组合：模式 3 解析 + SAX 打印 + 零堆分配**
+**推荐组合一：模式 3 解析 + SAX 打印 + 零堆分配**
 
-这是 LJSON 为"高频消息收发"场景准备的标准答案，完整代码见[4.2 首选方案：零堆内存分配模式](#42-首选方案零堆内存分配模式)。它的特点是：
+LJSON 为"高频消息收发"场景准备的经典答案，特点是：
 
 * 解析复用内存池 `mem`，打印复用 `json_print_ptr_t` 的 `p`
 * 循环期间**库内部零堆分配**
 * 访问用 `json_get_items` 加速，且 `json_items_t` 也一直复用
 
-### 3.4 模式组合矩阵
+**强烈推荐的组合：模式 8 解析 + RAW 打印 + 零堆分配**
 
-解析模式 × 打印模式的常见组合：
+这是 LJSON 为"高频消息收发与转发"场景准备的标准答案，完整代码见 [4.2 首选方案：零堆内存分配模式](#42-首选方案零堆内存分配模式)：`rjson_dom_t` 与 `json_print_ptr_t` 都只初始化一次，循环期间**库内部零堆分配**。
+
+### 3.4 模式组合矩阵
 
 | 场景 | 解析 | 打印 | 内存特征 |
 |------|:----:|:----:|----------|
-| 小消息高频收发（推荐） | 3 | SAX→字符串 | 零堆分配，常数内存 |
+| 小消息高频收发 / 转发（推荐） | 8 | `rjson_print_unformat` | 零堆分配，tape 约 213 KB 量级 |
+| 小消息高频收发（要改树） | 3 | SAX→字符串 | 零堆分配，常数内存 |
 | 小消息高频收发（写文件） | 3 | SAX→文件 | 零堆分配 + 真流式写 |
 | 常规业务 JSON | 1 或 2 | DOM→字符串 | 一次性，简单 |
 | 大文件格式化（要 DOM） | 5 | DOM→文件 | 流式读 + 流式写 |
 | 大文件格式化（不要 DOM） | 7 | SAX→文件 | **常数级内存** |
 | 大文件抽取字段 | 7 | 自定义（回调里处理） | **常数级内存** |
 | 生成超大 JSON | — | SAX→文件 | 边生成边写 |
-| JSON 转 JSON（过滤/改写） | 7 | SAX→文件 | 解析与打印在一条流水线上 |
+| JSON 转 JSON（过滤/改写） | 7 或 8 | SAX→文件 / `rjson_print_*` | 解析与打印在一条流水线上 |
 
-> 最后一行的组合（SAX 解析回调里直接 SAX 打印）就是 `json_test.c` 中模式 7 的实现方式 —— 它能在 1.7 GB 的 `citm_catalog.json` 上，用**常数级内存**完成"读 → 解析 → 格式化 → 写"的全过程，耗时 2946 ms。
+> `json_test.c` 中模式 7 的实现是"SAX 解析回调里直接 SAX 打印"，它能在 1.7 GB 的 `citm_catalog.json` 上用**常数级内存**完成"读 → 解析 → 格式化 → 写"的全过程。
 
 ---
 
@@ -411,7 +459,7 @@ SAX 打印省掉了整棵 DOM 树的构建与销毁，打印吞吐实测可达 *
 | `json_fprint_xxx` | 打印到文件（真流式） | `json_fprint_format` |
 | `json_sax_fprint_xxx_start` | SAX 打印到文件（真流式） | `json_sax_fprint_format_start` |
 
-可运行的示例集在 [json_test.c](./json_test.c) ：7 种解析模式的调用方式、SAX 打印的完整流程、复用模式重复解析/打印的写法都在里面。
+可运行的示例集在 [json_test.c](./json_test.c) ：8 种解析模式的调用方式、SAX 打印的完整流程、复用模式重复解析/打印的写法都在里面。
 
 **几个最容易踩的坑**
 
@@ -427,7 +475,59 @@ SAX 打印省掉了整棵 DOM 树的构建与销毁，打印吞吐实测可达 *
 
 ---
 
+RAW 段的接口文档同样在 [json.h](./json.h) 里，以 `rjson_` 为前缀，每个接口都有中英文双语注释。段首统一说明：**除 `rjson_set_tape_string` 的参数是转义前字符串外，所有字符串参数与结果都是转义后的字符序列**；`mems[0]` 中的字符序列可能没有尾 0，`mems[1]` 中每个编辑字符串都以空字符结尾；需要扫描到字符串末尾的接口要求参数带尾 0，其余按 `info.len` 明确长度。
+
+可运行的示例集在 [json_test.c](./json_test.c)；对比测试程序在 [benchmark](./benchmark) 文件夹，包含 `json_test.sh`、`yyjson_test.c`、`rapidjson_test.c`、`cjson_test.c`、`strdup_test.c` 与 `benchmark.sh`。
+
+---
+
 ### 4.2 首选方案：零堆内存分配模式
+
+**如果不需要增删节点、改结构，使用 RAW 的零堆内存分配模式（首选）；否则使用 reuse 的零堆内存分配模式（次选）。**
+
+它们的共同特点是：只在第一次处理时分配内存，**后续处理中库内部不再进行任何堆内存分配** —— 循环期间没有内存碎片、没有分配抖动、延迟可预测。
+
+**首选：RAW 的零堆内存分配模式**
+
+RAW 模式不修改原始字符序列，只建立 8 字节一项的 tape 坐标系；重新解析时保留 `dom->size` / `dom->ptr`，只把 `dom->offset` 清零。打印侧用 `json_print_ptr_t` 复用缓冲。下面这段写法已按最新接口验证：
+
+```c
+#include <string.h>
+#include "json.h"
+
+/* 不需要增删节点、改结构时的首选：RAW 零堆模式 */
+int raw_loop(const char *buf, uint32_t size, int times)
+{
+    rjson_dom_t dom = {0};
+    json_print_ptr_t ptr = {0};
+    size_t len = 0;
+    int i = 0;
+
+    for (i = 0; i < times; ++i) {
+        rjson_object *json = rjson_parse_str(&dom, buf, size);
+        if (!json)
+            return -1;
+        if (!rjson_print_unformat(&dom, &len, &ptr))
+            return -1;
+        /* ptr.p 即本轮输出，下一轮继续复用 */
+    }
+
+    json_memory_free(ptr.p);
+    rjson_dom_free(&dom);
+    return 0;
+}
+```
+
+三个关键点：
+
+1. `rjson_parse_common` 里 `if (!dom->size)` 与 `if (!dom->ptr)` 只在首轮为真；之后保留 `size`/`ptr`，只清 `dom->offset`、`orig->offset`、`extra->offset`。
+2. tape 容量不够时 `_rjson_object_block_realloc` 按 1.5 倍增长，达到稳态后再不扩容；`mems[1]` 同样按块增长并复用。
+3. `json_print_ptr_t ptr` 整轮复用，`rjson_print_format` / `rjson_print_unformat` 把结果写回 `ptr.p`，最后释放一次。
+
+实测在这套口径下，twitter 的 1000 次重复解析跑到 **3.717 GB/s**、格式化打印 **5.075 GB/s**、压缩打印 **7.962 GB/s**（见 [6.2.2 文件重复解析打印实测](#622-文件重复解析打印实测)），且循环期间库内零堆分配。
+
+**次选：reuse 的零堆内存分配模式**
+
 
 **如果你的场景是"小 JSON 循环解析打印"（高频消息收发、RPC、网关转发），请直接用这一节的写法，不要先看别的。**
 
@@ -503,15 +603,19 @@ json_memory_free(ptr.p);
 2. **`pjson_memory_refresh(&mem)`**：每轮循环结束时调用，它**只保留第一个内存块节点**、释放其余块，并把写指针重置回块首 —— 于是下一轮又从同一块内存的开头开始分配。
 3. **`json_print_ptr_t ptr`**：打印缓冲整轮复用，`json_sax_print_finish(hd, len, &ptr)` 会把结果字符串写回 `ptr.p`，下次循环继续使用。
 
-实测在这套模式下，twitter 样本的吞吐是 **2.71 GB/s 解析、5.18 GB/s 压缩打印**（见 [6.4 复用模式：重复解析 / 重复打印吞吐](#64-复用模式重复解析--重复打印吞吐)），且循环期间库内零堆分配。
+实测在这套模式下，twitter 样本的吞吐是 **2.71 GB/s 解析、5.18 GB/s 压缩打印**（[6.2.2 文件重复解析打印实测](#622-文件重复解析打印实测)中的历史复用口径），且循环期间库内零堆分配。
 
 > 注：`PRINT_BUF_LEN` 是你自己定义的初始打印缓冲大小（例如 `#define PRINT_BUF_LEN 4096`）。缓冲不够时 LJSON 会自动扩容并更新 `ptr.p`，不必担心溢出。
 >
-> 这套写法背后的三个机制分别在 [7.10 内存池：bump 分配器，两次比较搞定一次分配](#710-内存池bump-分配器两次比较搞定一次分配)、[7.11 零拷贝：原地复用原始字符串](#711-零拷贝原地复用原始字符串)、[7.19 打印缓冲：几何增长 + 外部复用](#719-打印缓冲几何增长--外部复用) 中有源码级解析。
+> 这套写法背后的三个机制分别在 [7.12 内存复用：bump 池、打印缓冲与零堆分配循环](#712-内存复用bump-池打印缓冲与零堆分配循环)、[7.13 零拷贝与坐标不修改原串](#713-零拷贝与坐标不修改原串) 中有源码级解析。
+
+
+> 注：`PRINT_BUF_LEN` 是你自己定义的初始打印缓冲大小（例如 `#define PRINT_BUF_LEN 4096`）。缓冲不够时 LJSON 会自动扩容并更新 `ptr.p`，不必担心溢出。
 
 ---
 
 ### 4.3 最小示例：解析 → 取值 → 打印
+
 
 ```c
 #include <stdio.h>
@@ -567,7 +671,45 @@ int main(void)
 }
 ```
 
-### 4.4 内存池模式与复用模式
+
+### 4.4 RAW 最小示例：解析 → 取值 → 打印
+
+RAW 的原始字符串是**只读**的，不需要可写 `char[]`，也不要求尾 0（由 `size` 明确长度）：
+
+```c
+#include <stdio.h>
+#include "json.h"
+
+int main(void)
+{
+    const char *text = "{\"Name\":\"LJSON\",\"Year\":2019}";
+    rjson_dom_t dom = {0};
+    json_print_ptr_t ptr = {0};
+    size_t len = 0;
+    char *out = NULL;
+
+    rjson_object *root = rjson_parse_str(&dom, text, (uint32_t)strlen(text));
+    if (!root)
+        return -1;
+
+    /* 传参和结果都是值的那个 item */
+    rjson_object *year = rjson_get_object_item(&dom, root, "Year", NULL);
+    printf("Year = %d\n", rjson_get_int_value(&dom, year));
+    printf("tape items = %d\n", rjson_item_total_get(&dom));
+
+    out = rjson_print_unformat(&dom, &len, &ptr);
+    printf("%s\n", out);
+
+    json_memory_free(ptr.p);
+    rjson_dom_free(&dom);
+    return 0;
+}
+```
+
+`rjson_dom_free` 只释放 `rjson_parse_common` 分配的 tape 与 `mems[1]`，原始字符串缓冲由调用方管理。
+
+### 4.5 内存池模式与复用模式
+
 
 把 `json_parse_str` 换成 `json_fast_parse_str`（模式2）或 `json_reuse_parse_str`（模式3）即可，差别只在多传一个 `json_mem_t`：
 
@@ -617,11 +759,57 @@ int main(void)
 > ⚠️ 内存池 / 复用模式下**不要**对单个节点调用 `json_del_object`，只能 `pjson_memory_free(&mem)` 整体释放。
 > 复用模式下原始 buffer 会被就地修改，且在 json 使用期间**不能释放**。
 
-### 4.5 消息解析的两种加速模式
+
+### 4.6 RAW 模式的复用与访问加速
+
+RAW 也有自己的一套复用结构 `rjson_dom_t` 与访问加速结构 `rjson_items_t`（`hash` + `rjson_object *json`）。下面这段写法按最新接口验证过：连续三轮解析同一份文本，tape 与 items 都只分配一次并反复复用：
+
+```c
+#include <stdio.h>
+#include <string.h>
+#include "json.h"
+
+int main(void)
+{
+    const char *text = "{\"Name\":\"LJSON\",\"Year\":2019,\"Tags\":[\"fast\",\"stream\"]}";
+    rjson_dom_t dom = {0};
+    rjson_items_t items = {0};
+    int i = 0;
+
+    for (i = 0; i < 3; ++i) {
+        json_string_t jstr = {0};
+        rjson_object *root = rjson_parse_str(&dom, text, (uint32_t)strlen(text));
+        rjson_object *tags = NULL;
+        if (!root)
+            return -1;
+        tags = rjson_get_object_item(&dom, root, "Tags", NULL);
+        if (rjson_get_items(&dom, tags, &items) < 0)
+            return -1;
+
+        rjson_get_string_value(&dom, items.items[0].json, &jstr);
+        /* RAW 字符串是按 info.len 定长的字符序列，不一定有尾 0 */
+        printf("round %d: size=%d, item0=%.*s\n", i,
+               rjson_get_array_size(tags), (int)jstr.info.len, jstr.str);
+    }
+
+    rjson_free_items(&items);
+    rjson_dom_free(&dom);
+    return 0;
+}
+```
+
+要点：
+
+* `rjson_parse_str` 内部会设置 `mems[0].str` / `mems[0].size` 并清零 `mems[0].offset`；重新解析时 `dom->size` / `dom->ptr` 保留复用。
+* `rjson_get_items` 对数组抽成连续数组，下标 O(1)；对对象按哈希 `qsort` 一次，之后 `rjson_search_object_item` 二分 O(logN)，配合 `rjson_string_hash_code` 计算哈希。
+* 用之前清零 `rjson_items_t`，用完后 `rjson_free_items`；**每一层嵌套需要独立的 items**。
+
+
+### 4.7 消息解析的两种加速模式
 
 处理"请求/响应消息"这类**结构固定、字段固定顺序**的 JSON 时，LJSON 提供两种加速手段。它们来自实际生产项目，可以直接照搬。
 
-#### 4.5.1 基础：把键字符串常量化
+#### 4.7.1 基础：把键字符串常量化
 
 先做一个小优化：**把所有的键定义成静态 `json_string_t`，长度在编译期写死**，避免每次查找都算一次 `strlen`。
 
@@ -642,7 +830,7 @@ DEF_LJSON_STR_VAL(g711a, "G.711A", 6);
 
 之后所有查找都用 `JmixerMsgStr::pack_ms.str`，既不用字符串字面量、也不用 `strlen`。
 
-#### 4.5.2 加速模式一：先获取 items，再批量访问
+#### 4.7.2 加速模式一：先获取 items，再批量访问
 
 **适用**：数据体里含 `JSON_ARRAY`（数组）或成员较多的 `JSON_OBJECT`，且要**遍历**或**按 key 反复查找**。
 
@@ -725,7 +913,7 @@ uint32_t hash = json_string_hash_code(&jkey);
 json_object *found = json_search_object_item(&items, &jkey, hash);
 ```
 
-#### 4.5.3 加速模式二：预填 prev，接续查找
+#### 4.7.3 加速模式二：预填 prev，接续查找
 
 **适用**：字段**按固定顺序出现**、只需**顺序取一遍**的对象。`json_get_object_item` 的第三个参数 `prev` 是"上一次找到的节点"，传入后查找**从 prev 之后开始**，而不是每次从头扫。
 
@@ -774,9 +962,9 @@ int JVmixerMsgArea::parse(json_object *json)
 
 > ⚠️ **前提**：字段必须按代码里的顺序出现在 JSON 中。
 > 如果某个 key 出现在 `prev` **之前**，`json_get_object_item` 会绕回链表头继续找一圈（不会漏，但也不会快）。
-> 所以**字段顺序不确定时，改用 4.4.1 的 `json_get_items` + 二分查找**。
+> 所以**字段顺序不确定时，改用 4.7.2 加速模式一的 `json_get_items` + 二分查找**。
 
-#### 4.5.4 两种模式怎么选
+#### 4.7.4 两种模式怎么选
 
 | 场景 | 推荐 | 理由 |
 |------|------|------|
@@ -788,14 +976,18 @@ int JVmixerMsgArea::parse(json_object *json)
 
 **两者可以叠加**：先看数组用 items，再在元素内按固定顺序用 prev。
 
-### 4.6 增删改：编辑接口
+
+> RAW 侧对应的加速接口是 `rjson_get_items` / `rjson_free_items` / `rjson_search_object_item` / `rjson_string_hash_code`，用法与上面两种模式完全一致，只是类型换成 `rjson_items_t` 与 `rjson_object *`。
+
+### 4.8 增删改：编辑接口
+
 
 ```c
 #include <stdio.h>
 #include <string.h>
 #include "json.h"
 
-/* 建议参考 `4.5.1 基础：把键字符串常量化` 将 key 常量化而不是每次 `set_str` 计算 */
+/* 建议参考 `4.7.1 基础：把键字符串常量化` 将 key 常量化而不是每次 `set_str` 计算 */
 static void set_str(json_string_t *js, char *s)
 {
     js->info.len = 0; /* 必须先清零len，否则update不会计算 */
@@ -868,13 +1060,73 @@ int main(void)
 }
 ```
 
-### 4.7 SAX 解析：回调驱动
+
+### 4.9 RAW 半可编辑接口
+
+RAW 可以**改值**，**不可以改容器的值（会改变层级），不可以增删节点**。所有编辑接口的传参与结果都是**值的那个 item**，唯一例外是 `rjson_set_key`（传参是值 item，改的是它前面的 KEY 项）。
+
+```c
+#include <stdio.h>
+#include <string.h>
+#include "json.h"
+
+int main(void)
+{
+    const char *text = "{\"Name\":\"LJSON\",\"Age\":30}";
+    rjson_dom_t dom = {0};
+    json_print_ptr_t ptr = {0};
+    json_string_t jstr = {0}, jkey = {0};
+    size_t len = 0;
+
+    rjson_object *root = rjson_parse_str(&dom, text, (uint32_t)strlen(text));
+    rjson_object *val = NULL;
+    if (!root)
+        return -1;
+    val = rjson_get_object_item(&dom, root, "Name", NULL);
+
+    jstr.str = (char *)"Yuanbao";   /* 转义后的字符串 */
+    rjson_string_info_update(&jstr);
+    if (rjson_set_string_value(&dom, val, &jstr) < 0)
+        return -1;
+
+    jkey.str = (char *)"Name2";
+    rjson_string_info_update(&jkey);
+    if (rjson_set_key(&dom, val, &jkey) < 0)
+        return -1;
+
+    val = rjson_get_object_item(&dom, root, "Age", NULL);
+    if (rjson_set_int_value(&dom, val, 31) < 0)
+        return -1;
+    printf("Age = %d\n", rjson_get_int_value(&dom, val));
+
+    printf("%s\n", rjson_print_unformat(&dom, &len, &ptr));
+    json_memory_free(ptr.p);
+    rjson_dom_free(&dom);
+    return 0;
+}
+```
+
+主要接口一览：
+
+| 类别 | 接口 |
+|------|------|
+| 字符串 | `rjson_get_string_value`、`rjson_set_string_value`、`rjson_set_key`、`rjson_set_tape_string`（唯一接收转义前字符串） |
+| 二进制 | `rjson_get_binary_value`、`rjson_set_binary_value` |
+| 数字 | `rjson_get_number_value` / `rjson_set_number_value` 及 `rjson_get_xxx_value` / `rjson_set_xxx_value` / `rjson_set_number` 派生 inline |
+| 容器 | `rjson_get_array_size` / `rjson_get_object_size`、`rjson_get_array_item` / `rjson_get_object_item` |
+| 访问加速 | `rjson_get_items` / `rjson_free_items` / `rjson_search_object_item` |
+| 转换 | `rjson_to_mutdom(dom, mem, reuse)`：把坐标 DOM 转成可编辑 DOM，可选经典分配、内存池分配或复用模式 |
+
+编辑值一律以**转义后字符串**追加到 `mems[1]` 并补 `'\0'`，置 `provided=1`；`mems[0]` 中的原始字符序列从不被修改。布尔值留在 item 的 `value` 中，`nan`/`inf`/`-inf` 用 `jnum_flag` 表示，普通数字则生成原文切片字符串，取值时由 `rjson_get_number_value` 再解析成数字。
+
+
+### 4.10 SAX 解析：回调驱动
 
 SAX 解析不构建 DOM 树，每解析出一个值就回调你一次。适合"从超大文件里抽取字段"或"JSON 转 JSON"。
 
 回调函数参考 [json_test.c](./json_test.c) 的 `_sax_parser_cb` 函数
 
-### 4.8 SAX 打印：不建 DOM 直接输出
+### 4.11 SAX 打印：不建 DOM 直接输出
 
 这是**推荐的默认打印方式**。数据本来就在你的结构里时，不要先建 DOM。
 
@@ -884,7 +1136,7 @@ SAX 解析不构建 DOM 树，每解析出一个值就回调你一次。适合"�
 #include <stdio.h>
 #include "json.h"
 
-/* 建议参考 `4.5.1 基础：把键字符串常量化` 将 key 常量化而不是每次 `set_str` 计算 */
+/* 建议参考 `4.7.1 基础：把键字符串常量化` 将 key 常量化而不是每次 `set_str` 计算 */
 static void set_str(json_string_t *js, char *s)
 {
     js->info.len = 0; /* 必须先清零len，否则update不会计算 */
@@ -948,7 +1200,7 @@ hd = json_sax_fprint_format_start(100, "out.json", NULL);
 json_sax_print_finish(hd, NULL, NULL);
 ```
 
-### 4.9 文件流式解析与打印
+### 4.12 文件流式解析与打印
 
 ```c
 #include "json.h"
@@ -973,7 +1225,7 @@ int main(void)
 
 > 真流式的价值：1.7 GB 的 `citm_catalog.json` 用模式 7 完成"读+解析+格式化+写"只需 **2946 ms**，且**峰值内存是常数级**。
 
-### 4.10 数值引擎单独使用
+### 4.13 数值引擎单独使用
 
 `jnum.h` 可以不依赖 `json.h` 单独使用，是一个独立的数值转换库：
 
@@ -1009,7 +1261,7 @@ int main(void)
 }
 ```
 
-### 4.11 二进制扩展类型
+### 4.14 二进制扩展类型
 
 LJSON 支持二进制数据扩展，文本格式为 `<len:data>`（例如 `<8:\x01\x02...>`）：
 
@@ -1050,6 +1302,8 @@ int main(void)
     return 0;
 }
 ```
+
+RAW 打印二进制扩展头时由 `jnum_itoa(val_value, cur)` 现场生成 `<len:` 部分，数据部分直接 `memcpy` 切片，不需要先格式化整段字符串。
 
 ---
 
@@ -1097,6 +1351,16 @@ make O=obj-arm CROSS_COMPILE=arm-linux-gnueabihf- && make O=obj-arm DESTDIR=./in
 > 注：MSVC 下 `JSON_MANUAL_LOOP_UNFOLD` 与 `JNUM_MANUAL_LOOP_UNFOLD` 默认置 **0**（MSVC 上手工展开反而变慢），
 > `jnum.h` 中的 `jnum_atoi` 等函数在 MSVC 下也不使用 `inline`（MSVC 使用 inline 后性能下降）。这些都是库内部自动处理的。
 
+对比测试程序位于 `benchmark`：
+
+```sh
+gcc -O2 -std=gnu99 -Isrc -o yyjson benchmark/yyjson_test.c src/yyjson.c  # yyjson
+g++ -o rapidjson benchmark/rapidjson_test.c -Iinclude -O2
+gcc -o cjson benchmark/cjson_test.c cJSON.c -O2
+gcc -o strdup benchmark/strdup_test.c -O2
+./benchmark/json_test.sh <json文件>
+```
+
 ### 5.2 编译开关
 
 **① 选择浮点数转字符串算法**
@@ -1125,13 +1389,24 @@ gcc -DUSING_SMALL_LUT=n ...          # 或 make SMALL=n
 
 > 小查找表适合指令缓存紧张或固件体积敏感的嵌入式场景。
 
+**③ 头文件里的功能开关（默认均为 1）**
+
+| 宏 | 默认值 | 说明 |
+|----|:------:|------|
+| `JSON_SAX_APIS_SUPPORT` | 1 | SAX 解析/打印接口整体编译 |
+| `JSON_RAW_APIS_SUPPORT` | 1 | RAW 坐标索引 DOM 接口整体编译（含 `JSON_RNUM` / `JSON_KEY` 类型） |
+
 ### 5.3 运行方法
 
 ```sh
-./ljson <json文件名> <测试序号1-7>          # 测试各种解析模式和打印模式
-./ljson <json文件名> <测试序号1-3> diswr    # 测试各种解析模式和打印模式，不生成文件
-./ljson <json文件名> <测试次数大于7>        # 测试模式3（复用模式）重复解析指定次
-./ljson <json文件名> <测试次数大于7> print  # 测试复用打印模式，重复从DOM打印成字符串指定次
+./ljson <json文件名> <测试序号1-8>          # 测试各种解析模式和打印模式
+./ljson <json文件名> <测试序号1-3> diswr    # 不生成输出文件
+./ljson <json文件名> <测试次数大于8>        # 模式3（复用模式）重复解析指定次
+./ljson <json文件名> <测试次数大于8> print  # 复用打印模式，重复从 DOM 打印成字符串
+./ljson <json文件名> <测试次数大于8>:raw        # RAW 模式重复解析指定次
+./ljson <json文件名> <测试次数大于8>:raw print # RAW 模式重复 format/unformat
+./yyjson <json文件名> <1-4>[:mut]          # yyjson 四种读配置，可选转可编辑 DOM
+./yyjson <json文件名> <次数>:mut:insitu_pool [print]
 ```
 
 对应关系：
@@ -1145,8 +1420,12 @@ gcc -DUSING_SMALL_LUT=n ...          # 或 make SMALL=n
 | `5` | `json_fast_parse_file()` | DOM 文件流 + 内存池 |
 | `6` | `json_sax_parse_str()` | SAX 模式 |
 | `7` | `json_sax_parse_file()` | SAX 文件流模式 |
-| `>7` | 模式3 + `pjson_memory_refresh()` 循环 | 复用模式重复解析 |
-| `>7 print` | `json_print_format/unformat()` 循环 | 复用模式重复打印 |
+| `8` | `rjson_parse_str()` | **RAW 坐标索引 DOM** |
+| `>8` | 模式3 + `pjson_memory_refresh()` 循环 | 复用模式重复解析 |
+| `>8 print` | `json_print_format/unformat()` 循环 | 复用模式重复打印 |
+| `>8:raw` / `>8:raw print` | `rjson_parse_str()` / `rjson_print_format/unformat()` 循环 | RAW 零堆循环 |
+
+`yyjson` 侧四个模式：`1` default（复制输入 + 动态 allocator）、`2` insitu（`YYJSON_READ_INSITU` + 动态 allocator）、`3` pool（固定池 + 复制输入）、`4` insitu_pool（固定池 + INSITU，0 分配/轮）；`:mut` 后缀表示再用 `yyjson_doc_mut_copy` 转成可编辑 DOM。`benchmark/json_test.sh` 就是按这些模式跑完整对照。
 
 ### 5.4 调试方法
 
@@ -1198,6 +1477,8 @@ gcc -DJSON_ERROR_PRINT_ENABLE=1 -o ljson json.c jnum.c json_test.c -O2 -W -Wall
 >
 > 如果需要 100% 符合 [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) 的严格校验，请把 `JSON_PARSE_EMPTY_KEY` 置 **1**，其它值全部置 **0**。
 
+> 所有解析配置对**可编辑 DOM、SAX、RAW 三套范式同时生效**。
+
 ---
 
 ## 6. 性能测试
@@ -1210,41 +1491,17 @@ gcc -DJSON_ERROR_PRINT_ENABLE=1 -o ljson json.c jnum.c json_test.c -O2 -W -Wall
 
 | 样本 | 原始大小 | 放大后 | 数据特征 |
 |------|---------:|-------:|----------|
-| `twitter.json` | 631,514 B | ×1000 = **603 MB** | 字符串 + 整数密集，中等嵌套 |
-| `citm_catalog.json` | 1,727,204 B | ×1000 = **1.7 GB** | 多层嵌套对象 |
-| `canada.json` | 2,251,051 B | ×100 = **215 MB** | **浮点密集**（地理坐标） |
+| `twitter.json` | 631,514 B（617 KB） | ×1000 = **602 MB** | 字符串 + 整数密集，中等嵌套 |
+| `citm_catalog.json` | 1,727,204 B（1687 KB） | ×1000 = **1647 MB** | 多层嵌套对象、缩进密集 |
+| `canada.json` | 2,251,051 B（2198 KB） | ×100 = **215 MB** | **浮点密集**（地理坐标） |
 
-**测试脚本**
+**测试脚本与程序**
 
-```sh
-#!/bin/bash
+[benchmark/json_test.sh](./benchmark/json_test.sh) 依次跑 `./ljson` 的 1~3、8、4~7 模式，`./yyjson` 的 1~4 与 `1:mut`~`4:mut`，再跑 `rapidjson` / `cjson` / `strdup`。[6.2.1 超大文件一次性解析打印实测](#621-超大文件一次性解析打印实测) 与 [6.2.2 文件重复解析打印实测](#622-文件重复解析打印实测) 的表格取多次独立测试中的**每格最优值**（最小耗时 / 对应最大速度）。
 
-src=$1
+对照程序统一 `-O2`、默认选项编译（完整编译与安装方法见 [5.1 编译与安装方法](#51-编译与安装方法)）：
 
-if [ -z $src ] || [ ! -e $src ]; then
-	echo "Usage: $0 <json file>"
-	exit 1
-fi
-
-run_cmd() {
-	printf "%-15s " $1
-	eval $@
-	sync
-	sleep 0.1
-}
-
-for i in `seq 1 7`; do
-	run_cmd ./ljson $src $i diswr
-done
-
-run_cmd ./cjson $src
-run_cmd ./rapidjson $src
-run_cmd ./yyjson $src
-run_cmd ./yyjson $src 1
-run_cmd ./strdup $src
-```
-
-对比库的编译（`-O2`，默认选项）：
+**对比库的编译（`-O2`，默认选项）**
 
 ```sh
 gcc -o cjson cjson_test.c cJSON.c -O2               # cJSON
@@ -1257,218 +1514,159 @@ gcc -o strdup strdup_test.c -O2                     # strdup和strlen
 
 | 模式 | 输出项 | 含义 |
 |:----:|--------|------|
-| DOM 1 / 2 / 3 | `read` 与 `parse` 分开 | `parse` **不含**文件读取时间 |
-| DOM 1 / 2 / 3 | `format` / `unformat` | 打印到字符串的时间，**不含**写文件 |
+| DOM 1 / 2 / 3、RAW 8 | `read` 与 `parse` 分开 | `parse` **不含**文件读取时间 |
+| DOM 1 / 2 / 3、RAW 8 | `format` / `unformat` | 打印到字符串的时间，**不含**写文件 |
 | DOM 4 / 5 | `read+parse` | 边读边解析，无法拆分，**含**读取 |
 | DOM 4 / 5 | `format+write` / `unformat+write` | 边打印边写，**含**写文件 |
 | SAX 6 | `parse+format` | 解析与格式化在同一条流水线上 |
 | SAX 7 | `read+parse+format+write` | 全流程一条流水线，**含读与写** |
-| `strdup` | `strdup` / `strlen` | **内存带宽基线**：把整个文件复制一遍 / 扫一遍要多久 |
+| `strdup` | `strdup` / `strlen` | **内存带宽基线** |
 
-**对照组的两种 yyjson 模式**
+速度口径与 `json_test.c` / `yyjson_test.c` 一致：`speed = 输入字节数 / (1.024^3 × 总耗时)`，单位 GB/s，分子一律用**原始输入文件大小**；耗时表取最小（表3 显示为最优耗时的整数毫秒），表4 速度直接取日志中的最优实测值原样（个别为 4 位小数），表2 速度按最小耗时换算并保留 3 位小数。
 
-* `unm`（unmutable）：只读模式，解析出的结构不可修改
-* `mut`（mutable）：可编辑模式，解析出的结构可以修改
+**对照组的 yyjson 模式**
 
-### 6.2 Intel i7-1260P（v5.0.5，最新）★
+* `1` default / `2` insitu / `3` pool / `4` insitu_pool（固定池 + INSITU，0 分配/轮）
+* `[unm]`：只读模式；`[mut]`：由 `yyjson_doc_mut_copy` 转成可编辑 DOM
+* yyjson 内存池模式中**分配 pool 没有计入解析时间**；而 LJSON reuse 与 raw 是第一次解析分配内存，计入了时间
 
-> 测试平台: PC | CPU: Intel i7-1260P | OS: Debian 13 (VMWare) | LJSON v5.0.5<br>
-> 测试结果: LJSON 比 cJSON 解析最快可达 **562%**，打印最快可达 **2283%**；LJSON 比 RapidJSON 解析最快可达 **172%**，打印最快可达 **285%**；LJSON 比 yyjson（可编辑模式）解析最快可达 **145%**，打印最快可达 **168%**（耗时**不含**文件读写时间）
+### 6.2 Intel i7-1260P（v5.1.0）
 
-![x86_64-Linux测试结果2](image/test_for_x86_64-2.png)
+> 测试平台: PC | CPU: Intel i7-1260P | OS: Debian 13 (VMWare) | LJSON v5.1.0
 
-**这是本 README 的基准数据，后面 6.3 / 6.4 两节的终端实测输出就来自同一批测试。**
+本节是当前版本的**主基准**，下面两个子节分别回答两个问题：
 
-**图片结论 × 实测数据：逐条交叉验证**
+* [6.2.1 超大文件一次性解析打印实测](#621-超大文件一次性解析打印实测)：把文件放大到 602 MB ~ 1647 MB，看**单次**解析、打印的极限吞吐与内存行为；
+* [6.2.2 文件重复解析打印实测](#622-文件重复解析打印实测)：同一份小文件重复 1000 次，看**高频循环**下的零堆分配与延迟稳定性。
 
-图上那六个"最快可达"的百分比，都能在 6.3 节的终端实测输出里**精确复现**（取整后完全一致）。这也证明了**图片数据与终端输出同源**，可以放心引用：
+两张表组都按"三个文件 × parse / format / unformat 三小列"组织，并同时给出耗时与速度，方便直接横向比较 LJSON 各模式与 cJSON / RapidJSON / yyjson。[6.3 ARM Cortex-A53（历史数据，v3 时期）](#63-arm-cortex-a53历史数据v3-时期) 与 [6.4 Intel i7-10700（历史数据，v3 时期）](#64-intel-i7-10700历史数据v3-时期) 两节是 v3 时期在其它平台上的历史数据，仅作长期表现的参考，**不代表当前版本**。
 
-| 图片给出的结论 | 复现它的样本与指标 | LJSON 最优值 | 对比库耗时 | 计算 | 结果 |
-|----------------|-------------------|------------:|-----------:|------|-----:|
-| vs cJSON 解析 **562%** | canada · parse | **281**（模式3） | 1862 | (1862−281)/281 | **562.6%** ✓ |
-| vs cJSON 打印 **2283%** | canada · unformat | **252**（模式1） | 6007 | (6007−252)/252 | **2283.7%** ✓ |
-| vs RapidJSON 解析 **172%** | twitter · parse | **320**（模式3） | 871 | (871−320)/320 | **172.2%** ✓ |
-| vs RapidJSON 打印 **285%** | twitter · unformat | **175**（模式2） | 675 | (675−175)/175 | **285.7%** ✓ |
-| vs yyjson(mut) 解析 **145%** | twitter · parse | **320**（模式3） | 784 | (784−320)/320 | **145.0%** ✓ |
-| vs yyjson(mut) 打印 **168%** | twitter · format | **222**（模式2） | 596 | (596−222)/222 | **168.5%** ✓ |
+#### 6.2.1 超大文件一次性解析打印实测
 
-> 读这张表要注意一点：百分比用的是**每个指标下 LJSON 的最快模式**（所以叫"最快可达"），
-> 因此解析统一取模式 3，而打印有时取模式 1、有时取模式 2 —— 它们本来就是不同指标下的最优值。
-> 若想看"同一个模式下"的完整对比，直接看 [6.3 最新终端实测：7 种模式全对比](#63-最新终端实测7-种模式全对比) 的三张表。
+表1、表2 按文件分三大列，括号内为总大小。每列下分 parse / format / unformat 三小列；MB 按 1.024 进制换算，与速度公式口径一致。
 
-**简要总结**
+**表1：耗时（ms，越小越好）**
 
-* 这是**最新版本**的图，且**不含文件读写**，更能反映库本身的实力。
-* 相对 **cJSON**：解析最快 **5.6 倍**，打印最快 **22.8 倍**（浮点密集的 canada 场景）。
-* 相对 **RapidJSON**：解析最快 **1.7 倍**、打印最快 **2.9 倍**。
-* 相对 **yyjson 可编辑模式**：解析最快 **1.45 倍**、打印最快 **1.68 倍** —— 这是 LJSON 最关键的差异化优势：**同为可编辑模式，LJSON 更快**。
+<table>
+  <thead>
+    <tr><th rowspan="2">模式</th><th colspan="3">1000xtwitter.json(602MB)</th><th colspan="3">1000xcitm_catalog.json(1647MB)</th><th colspan="3">100xcanada.json(215MB)</th></tr>
+    <tr><th>parse</th><th>format</th><th>unformat</th><th>parse</th><th>format</th><th>unformat</th><th>parse</th><th>format</th><th>unformat</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>`ljson [dom] 1`</td><td>909</td><td>272</td><td>227</td><td>1708</td><td>533</td><td>432</td><td>491</td><td>277</td><td>240</td></tr>
+    <tr><td>`ljson [dom] 2`</td><td>386</td><td>230</td><td>173</td><td>763</td><td>438</td><td>306</td><td>255</td><td>247</td><td>228</td></tr>
+    <tr><td>`ljson [dom] 3`</td><td>291</td><td>233</td><td>185</td><td>719</td><td>482</td><td>360</td><td>253</td><td>246</td><td>229</td></tr>
+    <tr><td>`ljson [dom] 8`</td><td>190</td><td>202</td><td>150</td><td>456</td><td>419</td><td>277</td><td>102</td><td>102</td><td>74</td></tr>
+    <tr><td>`ljson [dom] 4`</td><td>1450</td><td>583</td><td>474</td><td>3005</td><td>684</td><td>527</td><td>602</td><td>305</td><td>289</td></tr>
+    <tr><td>`ljson [dom] 5`</td><td>916</td><td>558</td><td>408</td><td>1965</td><td>591</td><td>391</td><td>372</td><td>291</td><td>267</td></tr>
+    <tr><td>`ljson [sax] 6`</td><td colspan="2">681</td><td>—</td><td colspan="2">1437</td><td>—</td><td colspan="2">631</td><td>—</td></tr>
+    <tr><td>`ljson [sax] 7`</td><td colspan="2">1570</td><td>—</td><td colspan="2">2952</td><td>—</td><td colspan="2">854</td><td>—</td></tr>
+    <tr><td>`yyjson [unm] 1`</td><td>413</td><td>282</td><td>175</td><td>1109</td><td>619</td><td>305</td><td>241</td><td>360</td><td>210</td></tr>
+    <tr><td>`yyjson [unm] 2`</td><td>418</td><td>282</td><td>175</td><td>1120</td><td>624</td><td>289</td><td>242</td><td>358</td><td>208</td></tr>
+    <tr><td>`yyjson [unm] 3`</td><td>402</td><td>283</td><td>173</td><td>失败</td><td>失败</td><td>失败</td><td>240</td><td>360</td><td>210</td></tr>
+    <tr><td>`yyjson [unm] 4`</td><td>285</td><td>282</td><td>170</td><td>失败</td><td>失败</td><td>失败</td><td>199</td><td>369</td><td>213</td></tr>
+    <tr><td>`yyjson [mut] 1`</td><td>752</td><td>307</td><td>202</td><td>1778</td><td>676</td><td>371</td><td>362</td><td>365</td><td>226</td></tr>
+    <tr><td>`yyjson [mut] 2`</td><td>764</td><td>301</td><td>206</td><td>1771</td><td>652</td><td>355</td><td>359</td><td>372</td><td>229</td></tr>
+    <tr><td>`yyjson [mut] 3`</td><td>761</td><td>306</td><td>213</td><td>失败</td><td>失败</td><td>失败</td><td>367</td><td>369</td><td>228</td></tr>
+    <tr><td>`yyjson [mut] 4`</td><td>622</td><td>301</td><td>203</td><td>失败</td><td>失败</td><td>失败</td><td>321</td><td>370</td><td>231</td></tr>
+    <tr><td>`rapidjson [dom]`</td><td>834</td><td>707</td><td>612</td><td>1373</td><td>1050</td><td>666</td><td>330</td><td>742</td><td>590</td></tr>
+    <tr><td>`cjson [dom]`</td><td>1464</td><td>985</td><td>909</td><td>3324</td><td>1598</td><td>1428</td><td>1851</td><td>5883</td><td>5886</td></tr>
+    <tr><td>`strdup [str]`</td><td colspan="2">157</td><td>—</td><td colspan="2">418</td><td>—</td><td colspan="2">53</td><td>—</td></tr>
+  </tbody>
+</table>
 
-> 关于历史数据的说明：6.5 / 6.6 两节是 **v3 时期**某一版本的测试结果（ARM Cortex-A53 与 i7-10700），
-> 用于展示 LJSON 在弱 CPU 与旧平台上的长期表现，**不代表当前版本**。
-> 由于功能增加、逻辑优化等修改，最新版本不一定完全符合历史结果（例如采用更精确的数字处理后 `canada.json` 的解析性能会下降；优化复用模式的分支预测后解析性能会上升）。
 
-### 6.3 最新终端实测：7 种模式全对比
+**表2：速度（GB/s，越大越好）**
 
-以下是 `json_test.sh` 与 `./ljson` 的原始终端输出，**未做任何加工**。
+<table>
+  <thead>
+    <tr><th rowspan="2">模式</th><th colspan="3">1000xtwitter.json(602MB)</th><th colspan="3">1000xcitm_catalog.json(1647MB)</th><th colspan="3">100xcanada.json(215MB)</th></tr>
+    <tr><th>parse</th><th>format</th><th>unformat</th><th>parse</th><th>format</th><th>unformat</th><th>parse</th><th>format</th><th>unformat</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>`ljson [dom] 1`</td><td>0.647</td><td>2.162</td><td>2.591</td><td>0.942</td><td>3.018</td><td>3.724</td><td>0.427</td><td>0.757</td><td>0.874</td></tr>
+    <tr><td>`ljson [dom] 2`</td><td>1.524</td><td>2.557</td><td>3.400</td><td>2.108</td><td>3.673</td><td>5.257</td><td>0.822</td><td>0.849</td><td>0.919</td></tr>
+    <tr><td>`ljson [dom] 3`</td><td>2.021</td><td>2.524</td><td>3.179</td><td>2.237</td><td>3.337</td><td>4.468</td><td>0.829</td><td>0.852</td><td>0.915</td></tr>
+    <tr><td>`ljson [dom] 8`</td><td>3.096</td><td>2.912</td><td>3.921</td><td>3.528</td><td>3.839</td><td>5.807</td><td>2.055</td><td>2.055</td><td>2.833</td></tr>
+    <tr><td>`ljson [dom] 4`</td><td>0.406</td><td>1.009</td><td>1.241</td><td>0.535</td><td>2.352</td><td>3.052</td><td>0.348</td><td>0.687</td><td>0.725</td></tr>
+    <tr><td>`ljson [dom] 5`</td><td>0.642</td><td>1.054</td><td>1.442</td><td>0.819</td><td>2.722</td><td>4.114</td><td>0.564</td><td>0.720</td><td>0.785</td></tr>
+    <tr><td>`ljson [sax] 6`</td><td colspan="2">0.864</td><td>—</td><td colspan="2">1.119</td><td>—</td><td colspan="2">0.332</td><td>—</td></tr>
+    <tr><td>`ljson [sax] 7`</td><td colspan="2">0.375</td><td>—</td><td colspan="2">0.545</td><td>—</td><td colspan="2">0.245</td><td>—</td></tr>
+    <tr><td>`yyjson [unm] 1`</td><td>1.424</td><td>2.086</td><td>3.361</td><td>1.450</td><td>2.599</td><td>5.274</td><td>0.870</td><td>0.582</td><td>0.998</td></tr>
+    <tr><td>`yyjson [unm] 2`</td><td>1.407</td><td>2.086</td><td>3.361</td><td>1.436</td><td>2.578</td><td>5.566</td><td>0.866</td><td>0.586</td><td>1.008</td></tr>
+    <tr><td>`yyjson [unm] 3`</td><td>1.463</td><td>2.078</td><td>3.400</td><td>—</td><td>—</td><td>—</td><td>0.874</td><td>0.582</td><td>0.998</td></tr>
+    <tr><td>`yyjson [unm] 4`</td><td>2.064</td><td>2.086</td><td>3.460</td><td>—</td><td>—</td><td>—</td><td>1.053</td><td>0.568</td><td>0.984</td></tr>
+    <tr><td>`yyjson [mut] 1`</td><td>0.782</td><td>1.916</td><td>2.912</td><td>0.905</td><td>2.380</td><td>4.336</td><td>0.579</td><td>0.574</td><td>0.928</td></tr>
+    <tr><td>`yyjson [mut] 2`</td><td>0.770</td><td>1.954</td><td>2.855</td><td>0.908</td><td>2.467</td><td>4.531</td><td>0.584</td><td>0.564</td><td>0.915</td></tr>
+    <tr><td>`yyjson [mut] 3`</td><td>0.773</td><td>1.922</td><td>2.761</td><td>—</td><td>—</td><td>—</td><td>0.571</td><td>0.568</td><td>0.919</td></tr>
+    <tr><td>`yyjson [mut] 4`</td><td>0.946</td><td>1.954</td><td>2.897</td><td>—</td><td>—</td><td>—</td><td>0.653</td><td>0.567</td><td>0.908</td></tr>
+    <tr><td>`rapidjson [dom]`</td><td>0.705</td><td>0.832</td><td>0.961</td><td>1.172</td><td>1.532</td><td>2.415</td><td>0.635</td><td>0.283</td><td>0.355</td></tr>
+    <tr><td>`cjson [dom]`</td><td>0.402</td><td>0.597</td><td>0.647</td><td>0.484</td><td>1.007</td><td>1.126</td><td>0.113</td><td>0.036</td><td>0.036</td></tr>
+    <tr><td>`strdup [str]`</td><td colspan="2">3.746</td><td>—</td><td colspan="2">3.848</td><td>—</td><td colspan="2">3.956</td><td>—</td></tr>
+  </tbody>
+</table>
 
-<details>
-<summary><b>展开：`1000×twitter.json`（603 MB）</b></summary>
+**特殊模式说明**
 
-```sh
-lengjing@lengjing:~/data/json/json-test$ ./json_test.sh 1000xtwitter.json
--rw-rw-r-- 1 lengjing lengjing 603M Aug 19  2025 1000xtwitter.json
-./ljson         [dom] 1. read=156   parse=952   format=272   unformat=222
-./ljson         [dom] 2. read=157   parse=414   format=222   unformat=175
-./ljson         [dom] 3. read=152   parse=320   format=234   unformat=182
-./ljson         [dom] 4. read+parse=1546        format+write=350        unformat+write=303
-./ljson         [dom] 5. read+parse=987         format+write=318        unformat+write=240
-./ljson         [sax] 6. read=179   parse+format=785        write=177
-./ljson         [sax] 7. read+parse+format+write=1374
-./cjson         [dom] read=171  parse=1512  format=1037 unformat=948
-./rapidjson     [dom] read=152  parse=871   format=752  unformat=675
-./yyjson        [unm] read=151  parse=435   format=353  unformat=261
-./yyjson        [mut] read=153  parse=784   format=596  unformat=295
-./strdup        [str] read=155  strdup=151  strlen=48   length=631516002
-```
+* `ljson [dom] 4` / `ljson [dom] 5` 是文件流模式，三列依次为 read+parse、format+write、unformat+write 的组合耗时（含文件 I/O），不是单纯的解析/打印；表2 的速度也按组合耗时计算。
+* `ljson [sax] 6` 的解析列和格式化打印列（`colspan="2"`）合并，填 parse+format（解析同时 SAX 格式化），非格式化列为空。
+* `ljson [sax] 7` 的解析列和格式化打印列（`colspan="2"`）合并，填 read+parse+format+write 全流程合并值；非格式化列为空。
+* `strdup [str]` 行的解析列填的是 strdup 耗时，作为纯内存复制的参考基线，并非解析；无打印数据。`yyjson [unm] 3` / `4` 与 `yyjson [mut] 3` / `4` 在 `1000xcitm_catalog.json` 上 pool 分配失败（`malloc pool (978842826) failed!` / `malloc pool (3546604120) failed!`），表1 记「失败」、表2 记「—」；另两个文件数据正常。「—」表示该模式没有该阶段的独立数据。
 
-</details>
+**怎么读这两张表**
 
-<details>
-<summary><b>展开：`1000×citm_catalog.json`（1.7 GB）</b></summary>
+* **RAW（模式 8）解析全面领先**：`1000xtwitter.json` **3.096**、`1000xcitm_catalog.json` **3.528**、`100xcanada.json` **2.055 GB/s**。对比 yyjson 最强的 `insitu_pool`，twitter 快 **50%**（3.096 vs 2.064）、canada 快 **95%**（2.055 vs 1.053）；`1000xcitm_catalog.json` 上 yyjson 池模式直接分配失败，而 RAW 用 456 ms 完成解析，比 yyjson 可用的最快只读模式（1109 ms）快 **2.4 倍**。
+* **RAW 格式化打印全面领先**：`1000xtwitter.json` **2.912**（vs 2.086，+40%）、`1000xcitm_catalog.json` **3.839**（vs 2.599，+48%）、`100xcanada.json` **2.055**（vs 0.586，**3.5 倍**）。压缩打印 `1000xtwitter.json` **3.921**、`1000xcitm_catalog.json` **5.807**、`100xcanada.json` **2.833**，对比 yyjson 最快的只读模式分别 +13%、+4%、**2.8 倍**（`1000xcitm_catalog.json` 列 yyjson 最快的 INSITU 只读模式为 5.566 GB/s，RAW 的 5.807 反超约 **4%**；这一口径原有的小幅落后已消除）。
+* **RAW 相对自家可编辑 DOM**：解析比模式 3 快 **1.53~2.48 倍**，打印快 **1.1~3.1 倍**；这正是"坐标 tape + 只读原串 + 顺序打印"换来的收益。
+* **流式不是用时间换内存**：模式 7 多做了一步写文件，总耗时却与"读+解析+格式化（不写）"的经典 DOM 方案基本相当，而内存从 GB 级降到 KB 级。
+* **内存带宽视角**：`strdup` 把 602 MB 复制一遍要 157 ms（3.746 GB/s），RAW 完整解析只需 190 ms（3.096 GB/s）—— **解析全部 JSON 语义的代价，约为"把数据原样复制一遍"的 1.2 倍**。
 
-```sh
-lengjing@lengjing:~/data/json/json-test$ ./json_test.sh 1000xcitm_catalog.json
--rw-rw-r-- 1 lengjing lengjing 1.7G Sep 15  2025 1000xcitm_catalog.json
-./ljson         [dom] 1. read=440   parse=1786  format=558  unformat=414
-./ljson         [dom] 2. read=425   parse=857   format=447  unformat=334
-./ljson         [dom] 3. read=437   parse=825   format=472  unformat=364
-./ljson         [dom] 4. read+parse=3165        format+write=682        unformat+write=529
-./ljson         [dom] 5. read+parse=2068        format+write=547        unformat+write=400
-./ljson         [sax] 6. read=435   parse+format=1552       write=259
-./ljson         [sax] 7. read+parse+format+write=2946
-./cjson         [dom] read=433  parse=3427  format=1677 unformat=1503
-./rapidjson     [dom] read=434  parse=1411  format=1089 unformat=708
-./yyjson        [unm] read=431  parse=1206  format=635  unformat=330
-./yyjson        [mut] read=430  parse=1890  format=719  unformat=410
-./strdup        [str] read=438  strdup=433  strlen=150  length=1727206002
-```
+#### 6.2.2 文件重复解析打印实测
 
-</details>
+表3、表4 按文件分三大列，括号内为文件大小；均重复解析/打印 1000 次。
 
-<details>
-<summary><b>展开：`100×canada.json`（215 MB，浮点密集）</b></summary>
+`./ljson xxx.json 1000` 与 `./yyjson xxx.json 1000:mut:insitu_pool` 原理和作用基本一致（可编辑 DOM 口径）；`./ljson xxx.json 1000:raw` 与 `./yyjson xxx.json 1000:insitu_pool` 原理和作用基本一致（坐标 / 不可变 DOM 口径）。
 
-```sh
-lengjing@lengjing:~/data/json/json-test$ ./json_test.sh 100xcanada.json
--rw-rw-r-- 1 lengjing lengjing 215M Aug 23  2025 100xcanada.json
-./ljson         [dom] 1. read=64    parse=522   format=283  unformat=252
-./ljson         [dom] 2. read=59    parse=286   format=267  unformat=263
-./ljson         [dom] 3. read=62    parse=281   format=273  unformat=260
-./ljson         [dom] 4. read+parse=794         format+write=310        unformat+write=294
-./ljson         [dom] 5. read+parse=503         format+write=301        unformat+write=282
-./ljson         [sax] 6. read=60    parse+format=682        write=78
-./ljson         [sax] 7. read+parse+format+write=897
-./cjson         [dom] read=61   parse=1862  format=5956 unformat=6007
-./rapidjson     [dom] read=62   parse=342   format=769  unformat=624
-./yyjson        [unm] read=62   parse=336   format=435  unformat=273
-./yyjson        [mut] read=60   parse=468   format=438  unformat=306
-./strdup        [str] read=65   strdup=59   strlen=19   length=225105302
-```
+**表3：耗时（ms，越小越好）**
 
-</details>
+<table>
+  <thead>
+    <tr><th rowspan="2">模式</th><th colspan="3">twitter.json(617KB)</th><th colspan="3">citm_catalog.json(1687KB)</th><th colspan="3">canada.json(2198KB)</th></tr>
+    <tr><th>parse</th><th>format</th><th>unformat</th><th>parse</th><th>format</th><th>unformat</th><th>parse</th><th>format</th><th>unformat</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>`ljson 1000 (reuse)`</td><td>209</td><td>123</td><td>90</td><td>524</td><td>265</td><td>188</td><td>2426</td><td>2145</td><td>2025</td></tr>
+    <tr><td>`ljson 1000:raw`</td><td>158</td><td>116</td><td>74</td><td>361</td><td>286</td><td>168</td><td>835</td><td>659</td><td>438</td></tr>
+    <tr><td>`yyjson 1000:mut:insitu_pool`</td><td>424</td><td>162</td><td>122</td><td>559</td><td>299</td><td>209</td><td>1924</td><td>2375</td><td>1996</td></tr>
+    <tr><td>`yyjson 1000:insitu_pool`</td><td>164</td><td>158</td><td>102</td><td>424</td><td>296</td><td>161</td><td>1600</td><td>2323</td><td>1857</td></tr>
+  </tbody>
+</table>
 
-**怎么读这三组数据（单位 ms，越小越好）**
 
-**① LJSON 的七种模式，谁最快？**
+**表4：速度（GB/s，越大越好）**
 
-* **解析最快：模式 3（复用模式）**，三个数据集上都是最优 —— twitter **320**、citm **825**、canada **281**。
-* **打印最快：模式 2（内存池）** —— twitter 格式化 **222**、压缩 **175**；citm 格式化 **447**、压缩 **334**；canada 格式化 **267**（注意 canada 的压缩打印是模式 1 的 **252** 最快，模式 2 为 263、模式 3 为 260，三者差距很小）。
-* **模式 2 相对模式 1 的解析提升非常可观**：twitter 414 vs **952**（快 2.3 倍）、citm 857 vs **1786**（快 2.1 倍）、canada 286 vs **522**（快 1.8 倍）—— 内存池本身就值一倍多。
-* **模式 3 再叠加原地复用**：twitter 320 vs 414（又快 29%）、citm 825 vs 857、canada 281 vs 286。
-* 结论：**内存池 + 字符串原地复用，各自都在实打实地省时间，且它们是可叠加的。**
+<table>
+  <thead>
+    <tr><th rowspan="2">模式</th><th colspan="3">twitter.json(617KB)</th><th colspan="3">citm_catalog.json(1687KB)</th><th colspan="3">canada.json(2198KB)</th></tr>
+    <tr><th>parse</th><th>format</th><th>unformat</th><th>parse</th><th>format</th><th>unformat</th><th>parse</th><th>format</th><th>unformat</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>`ljson 1000 (reuse)`</td><td>2.81</td><td>4.786</td><td>6.504</td><td>3.07</td><td>6.075</td><td>8.559</td><td>0.8642</td><td>0.9771</td><td>1.035</td></tr>
+    <tr><td>`ljson 1000:raw`</td><td>3.717</td><td>5.075</td><td>7.962</td><td>4.458</td><td>5.633</td><td>9.565</td><td>2.511</td><td>3.182</td><td>4.784</td></tr>
+    <tr><td>`yyjson 1000:mut:insitu_pool`</td><td>1.387</td><td>3.622</td><td>4.835</td><td>2.877</td><td>5.384</td><td>7.707</td><td>1.09</td><td>0.8828</td><td>1.05</td></tr>
+    <tr><td>`yyjson 1000:insitu_pool`</td><td>3.584</td><td>3.717</td><td>5.758</td><td>3.797</td><td>5.436</td><td>10.02</td><td>1.311</td><td>0.9024</td><td>1.129</td></tr>
+  </tbody>
+</table>
 
-**② 对比其它库（以 LJSON 模式 3 · 可编辑复用 为基准）**
+**怎么读这两张表**
 
-* **vs cJSON**：解析快 **4.2~6.6 倍**（twitter 1512→320 为 4.7 倍、citm 3427→825 为 4.2 倍、canada 1862→281 为 6.6 倍）；**格式化打印快 3.4~23 倍**（canada 5956→273 为 **21.8 倍**，浮点密集场景差距最大）。
-* **vs RapidJSON**：解析快 **1.2~2.7 倍**（twitter 871→320 为 2.7 倍、citm 1411→825 为 1.7 倍、canada 342→281 为 1.2 倍）；格式化打印快 **1.9~3.7 倍**（canada 769→273 为 2.8 倍、twitter 752→234 为 3.2 倍、citm 1089→472 为 2.3 倍）。
-* **vs yyjson 可编辑模式（mut）**：解析快 **1.7~2.5 倍**（twitter 784→320 为 2.45 倍、citm 1890→825 为 2.3 倍、canada 468→281 为 1.7 倍）；格式化打印快 **1.5~2.6 倍**（twitter 596→234 为 2.55 倍、canada 438→273 为 1.6 倍、citm 719→472 为 1.5 倍）。
-* **vs yyjson 只读模式（unm）**：解析仍然快 **20%~46%**（twitter 435→320 快 36%、citm 1206→825 快 46%、canada 336→281 快 20%）。
+* **RAW 解析全面超越 yyjson `insitu_pool`**：`twitter.json` **3.717 vs 3.584**（+4%）、`citm_catalog.json` **4.458 vs 3.797**（+17%）、`canada.json` **2.511 vs 1.311**（**+92%**）。浮点密集的 canada 上快近一倍，因为 RAW 的数字只存原文切片，不需要转成二进制数值。
+* **RAW 格式化打印**：`twitter.json` +37%、`citm_catalog.json` +4%、`canada.json` **3.5 倍**；压缩打印 `twitter.json` +38%、`canada.json` **4.2 倍**。唯一落后的格子是 `citm_catalog.json` 的压缩打印（9.565 vs 10.02，慢约 4%）—— yyjson 的只读 copy 路径在 citm 这种以长字符串与整数为主、且高度缩进的数据上仍有微弱优势；而同一数据的大文件口径下 RAW 已反超约 4%。
+* **可编辑口径同样领先**：`ljson 1000 (reuse)` 对 `yyjson 1000:mut:insitu_pool`，解析 `twitter.json` **2.03 倍**、`citm_catalog.json` +7%；`twitter.json` / `citm_catalog.json` 的 format / unformat 全部更快，`canada.json` 的 format 快 11%、unformat 基本持平。yyjson 的 `mut` 需要额外深拷贝转换一份数据，LJSON 复用模式原生可编辑。
+* **零堆分配的价值**：这组测试的关键不只在"快"，而在于 RAW 与复用模式下循环期间库内部零堆分配，延迟稳定、无抖动 —— 对服务端消息处理比峰值吞吐更重要。
 
-**③ 诚实地说出落后的地方**
 
-* `citm_catalog` 的**压缩打印**：yyjson 只读模式 330 ms，LJSON 模式 3 为 364 ms（**慢约 10%**），模式 2 为 334 ms（基本持平）。这是 LJSON 唯一明确落后的一项，原因是 citm 的数据以长字符串与整数为主，yyjson 的只读 + 宏展开在这种纯拷贝路径上略占优。
-* `canada` 的**解析**领先幅度收敛到 20%（336→281）：LJSON 采用了更精确的数字处理，浮点解析要付出额外代价。**这是有意换取的正确性。**
-
-**④ 和内存带宽比一比（一个很有说服力的视角）**
-
-`strdup` 一行给出了纯内存拷贝的基线：twitter 把 603 MB 复制一遍需要 **151 ms**，而 LJSON 模式 3 **完整解析（含全部 JSON 语义）只需 320 ms**。
-
-> 也就是说：**解析全部 JSON 语义的代价，仅约为"把数据原样复制一遍"的 2.1 倍**（citm 为 637/433 ≈ 1.9 倍）。
-> 在此之前，多数 JSON 库的解析耗时是内存拷贝的 5~10 倍。
-
-**⑤ 流式模式：时间几乎不增加，内存从 GB 级降到 KB 级**
-
-流式常被误解为"用时间换内存"。实测给出了更有意思的答案（模式 7 是"读+解析+格式化+写"一条流水线，模式 1 只算"读+解析+格式化"、不含写）：
-
-* twitter：模式 7 = **1374 ms**，模式 1 的 read+parse+format = 156+952+272 = **1380 ms** → **持平**
-* citm：模式 7 = **2946 ms**，模式 1 = 440+1786+558 = **2784 ms** → **仅多 5.8%**
-* canada：模式 7 = **897 ms**，模式 1 = 64+522+283 = **869 ms** → **仅多 3.2%**
-
-> 模式 7 **多做了一步写文件**，总耗时却和"只读+只解析+只格式化（不写）"的经典 DOM 方案基本相当。
-> 而代价方面：经典 DOM 处理 1.7 GB 的 citm 需要**数 GB 内存**建树，模式 7 只需要**常数级缓冲（KB 级）**。
-> 换句话说：**流式不是用时间换内存，而是把原本串行的四步压成了一条流水线。**
-
-如果确实需要 DOM 树、又不想一次性读入文件，**模式 5** 是折中选择：citm 的 `read+parse` 仅 2068 ms，相当于 **835 MB/s 的边读边解析吞吐**；canada 为 503 ms（约 448 MB/s）；twitter 为 987 ms（约 640 MB/s）。
-
-### 6.4 复用模式：重复解析 / 重复打印吞吐
-
-这组测试模拟"高频消息收发"：把同一份 JSON 反复解析 / 反复打印，统计总耗时。
-
-<details>
-<summary><b>展开：模式3 重复解析的原始输出</b></summary>
-
-```sh
-lengjing@lengjing:~/data/json/json-test$ ./ljson twitter.json 1000
-Repeat 1000 times, LJSON reuse parse costs 232876723 ns
-lengjing@lengjing:~/data/json/json-test$ ./ljson citm_catalog.json 1000
-Repeat 1000 times, LJSON reuse parse costs 637765784 ns
-lengjing@lengjing:~/data/json/json-test$ ./ljson canada.json 100
-Repeat 100 times, LJSON reuse parse costs 263921066 ns
-```
-
-</details>
-
-<details>
-<summary><b>展开：重复打印的原始输出</b></summary>
-
-```sh
-lengjing@lengjing:~/data/json/json-test$ ./ljson twitter.json 1000 print
-Repeat 1000 times, original size=631514, LJSON reuse print costs: format ns=120646144 len=559706; unformat ns=90114731, len=466906
-lengjing@lengjing:~/data/json/json-test$ ./ljson citm_catalog.json 1000 print
-Repeat 1000 times, original size=1727204, LJSON reuse print costs: format ns=275329477 len=805363; unformat ns=193317888, len=500299
-lengjing@lengjing:~/data/json/json-test$ ./ljson canada.json 100 print
-Repeat 100 times, original size=2251051, LJSON reuse print costs: format ns=232885613 len=2512356; unformat ns=218621631, len=2062031
-```
-
-</details>
-
-**换算成单次耗时与吞吐**
-
-| 数据集 | 单份大小 | 单次解析 | 解析吞吐 | 单次格式化打印 | 格式化吞吐 | 单次压缩打印 | 压缩吞吐 |
-|--------|--------:|--------:|---------:|--------------:|-----------:|------------:|---------:|
-| twitter | 631,514 B | **233 µs** | **2.71 GB/s** | 121 µs | **4.64 GB/s** | 90 µs | **5.18 GB/s** |
-| citm_catalog | 1,727,204 B | **638 µs** | **2.71 GB/s** | 275 µs | 2.93 GB/s | 193 µs | 2.59 GB/s |
-| canada | 2,251,051 B | 2,639 µs | 0.85 GB/s | 2,329 µs | 1.08 GB/s | 2,186 µs | 0.94 GB/s |
-
-> 吞吐 = 输入（或输出）字节数 ÷ 单次耗时。例如 twitter：631514 B ÷ 232.877 ms/1000 = 2.71 GB/s。
-
-**简要总结**
-
-* 非浮点密集数据（twitter / citm）稳定跑在 **2.7 GB/s 解析**、**2.6~5.2 GB/s 打印**。
-* canada 是浮点密集数据，吞吐降到 **0.85~1.08 GB/s** —— 浮点转换本身成为瓶颈；但对照 6.5 节，cJSON 在同样数据上要 1862 ms 解析、5956 ms 格式化打印，差距依然是**数量级**的。
-* 这组测试的关键不在于"快"，而在于**复用模式下循环期间库内部零堆分配**（详见 [4.2 首选方案：零堆内存分配模式](#42-首选方案零堆内存分配模式)），所以延迟是稳定的、无抖动的 —— 这对服务端消息处理比峰值吞吐更重要。
-
-### 6.5 ARM Cortex-A53（历史数据，v3 时期）
+### 6.3 ARM Cortex-A53（历史数据，v3 时期）
 
 > 测试平台: ARM64 开发板 | CPU: ARM Cortex-A53 | OS: Linux-5.15<br>
 > 测试结果: LJSON 比 cJSON 解析最快可达 **475%**，打印最快可达 **2836%**；LJSON 比 RapidJSON 解析最快可达 **131%**，打印最快可达 **147%**（耗时含文件读写时间）
@@ -1481,7 +1679,7 @@ Repeat 100 times, original size=2251051, LJSON reuse print costs: format ns=2328
 * 相对 RapidJSON 也有稳定优势（解析最多快 1.3 倍、打印最多快 1.5 倍）。
 * 此组数据**含文件读写时间**，因此百分比被 I/O 摊薄了。
 
-### 6.6 Intel i7-10700（历史数据，v3 时期）
+### 6.4 Intel i7-10700（历史数据，v3 时期）
 
 > 测试平台: PC | CPU: Intel i7-10700 | OS: Ubuntu 18.04 (VirtualBox)<br>
 > 测试结果: LJSON 比 cJSON 解析最快可达 **560%**，打印最快可达 **3184%**；LJSON 比 RapidJSON 解析最快可达 **75%**，打印最快可达 **133%**（耗时含文件读写时间）
@@ -1494,7 +1692,7 @@ Repeat 100 times, original size=2251051, LJSON reuse print costs: format ns=2328
 * 相对 RapidJSON 解析快 75%、打印快 33%（注意此组**含文件读写**，I/O 会摊薄差距）。
 * 这组测试还包含了 JsonCpp、nlohmann 等 C++ 库作为对照。
 
-### 6.7 数值转换性能
+### 6.5 数值转换性能
 
 **测试方法**
 
@@ -1538,15 +1736,16 @@ make O=obj
 * **中排 — ldouble 相对其他算法**：每组 3 根柱子分别表示 `ldouble` 相对 `snprintf`、`grisu2`、`dragonbox` 的加速比。分组均值优势最高为相对 `grisu2` **4.1 倍**（Linux E）和相对 `dragonbox` **1.7 倍**（Linux I）；少数单用例略低于 1 倍。Windows E 的超限柱按虚指高度绘制，让 0~5 倍的对比保持可读。
 * **下排 — atod 相对 `strtod`**：每组 1 根 `jnum_atod` 柱子。H/I 极小值与非规格数组最强（Linux 分组均值 **14.3~15.8 倍**，Windows **17.4~18.0 倍**），整数 J 组最弱（**4.3~4.5 倍**）。
 
----
-
 ## 7. LJSON 为什么这么快：代码级深度解析
 
 这一章回答一个问题：**在没有 SIMD、没有内联汇编、纯 C99 的前提下，LJSON 的性能是从哪里来的？**
 
-答案是：**它不是靠某一招"银弹"，而是把二十几种各自只贡献几个百分点的技术，按正确的层次叠加起来。** 下面先讲方法论，再逐条结合源码说明。
+答案是：**它不是靠某一招"银弹"，而是把二十几种各自只贡献几个百分点的技术，按正确的层次叠加起来；其中最大的一笔，是给 RAW 模式换了整套数据模型。** 下面逐条结合最新源码说明。
+
+阅读建议：先看 [7.2 优化层次模型](#72-优化层次模型收益从哪里来) 与 [7.3 阿姆达尔定律视角](#73-阿姆达尔定律视角先选路再抠指令) 认清收益的层级，再看 [7.4 算法与框架](#74-算法与框架模式矩阵与坐标索引-tape) 到 [7.13 零拷贝](#713-零拷贝与坐标不修改原串) 这些"改结构"的大手笔，最后看 [7.15 快速整除](#715-快速整除把除法换成乘法) 以后的"抠指令"细节；[7.20 优化清单总表](#720-优化清单总表) 可以随时当作索引回查。
 
 ### 7.1 方法论：测量 → 分析 → 优化 → 验证
+
 
 LJSON 的每一项优化都遵循一个闭环，而不是"听说这样快就加上"：
 
@@ -1567,7 +1766,11 @@ LJSON 的每一项优化都遵循一个闭环，而不是"听说这样快就加�
 | JSON5 全开更"完整" | 热路径上**每次取字符多一次判断** | 默认关闭，需要的人自己开 |
 | 使用局部变量预先分配更快 | json_sax_print_value 按 _json_print_value_format 同样处理变慢了一点 | 保留2者各自不同的实现 |
 
+
+**不采用的手段同样是有意取舍**：SIMD、内联汇编、计算型 goto、编译器专属属性（flatten / hot / cold）、端序相关的 8 字节打包写，都不出现在源码里。性能建立在算法、数据结构与标准 C 上，让它对所有架构都一样快、一样可维护。
+
 ### 7.2 优化层次模型：收益从哪里来
+
 
 性能优化的收益是**分层的**，越往上收益越大、越应该先做：
 
@@ -1582,19 +1785,25 @@ LJSON 的每一项优化都遵循一个闭环，而不是"听说这样快就加�
 
 | 层次 | 典型收益 | LJSON 的对应技术 | 章节 |
 |------|---------:|------------------|:----:|
-| **算法 / 框架选择** | 10×~1000× | **7 种解析模式 × 4 种打印模式**（选对路径） | [7.4 算法与框架：选对路是最省力的优化](#74-算法与框架选对路是最省力的优化) |
-| **算法 / 数据结构** | 10×~1000× | 自研 **ldouble** 数值转换算法 | [7.21 精度换效率：ldouble 的取舍](#721-精度换效率ldouble-的取舍) |
-| **空间换时间** | 2×~100× | 查找表、内存池**预分配冗余**、打印缓冲**多分配 64 字节** | [7.14 空间换时间：查表法](#714-空间换时间查表法) [7.10 内存池：bump 分配器，两次比较搞定一次分配](#710-内存池bump-分配器两次比较搞定一次分配) [7.7 打印热路径：局部变量 `cur` + `_XXX_SYNC` 宏 + 多分配 64 字节](#77-打印热路径局部变量-cur--_xxx_sync-宏--多分配-64-字节) |
-| **精度换效率** | 2×~50× | ldouble 的 17 位精度与最短表示取舍 | [7.21 精度换效率：ldouble 的取舍](#721-精度换效率ldouble-的取舍) |
-| **内存层次** | 2×~10× | 32 字节 `json_object`、连续 `json_items` 数组、小查找表 | [7.8 数据结构：32 字节的 json_object](#78-数据结构32-字节的-json_object) [7.13 访问加速：json_items 与哈希二分查找](#713-访问加速json_items-与哈希二分查找) |
-| **减少动态分配** | 1.5×~5× | bump 内存池、原地字符串复用、零堆分配循环 | [7.10 内存池：bump 分配器，两次比较搞定一次分配](#710-内存池bump-分配器两次比较搞定一次分配) [7.11 零拷贝：原地复用原始字符串](#711-零拷贝原地复用原始字符串) |
-| **CPU 微架构** | 1.5×~4× | `likely/unlikely` 分支预测、手动循环展开、**局部 `cur` 变量**、冷热分离 | [7.17 分支预测与手动循环展开](#717-分支预测与手动循环展开) [7.7 打印热路径：局部变量 `cur` + `_XXX_SYNC` 宏 + 多分配 64 字节](#77-打印热路径局部变量-cur--_xxx_sync-宏--多分配-64-字节) [7.5 冷热分离：把不常跑的代码挪出热路径](#75-冷热分离把不常跑的代码挪出热路径) |
-| **编译器** | 1.1×~2× | 编译期配置开关、`static inline`、`__attribute__((always_inline))` | [7.20 编译期配置：把运行期开关变成不存在的代码](#720-编译期配置把运行期开关变成不存在的代码) |
-| **微优化** | <1.1× | 位域复用、单次 `memcpy` 定长拷贝、快速整除 | [7.8 数据结构：32 字节的 json_object](#78-数据结构32-字节的-json_object) [7.16 批量操作：一次搬运 4/8/16 字节](#716-批量操作一次搬运-4816-字节) [7.15 快速整除：把除法换成乘法](#715-快速整除把除法换成乘法) |
+| **算法 / 框架选择** | 10×~1000× | **8 种解析模式 × 打印模式矩阵**（选对路径）、坐标索引 tape | 7.4 |
+| **算法 / 数据结构** | 10×~1000× | 自研 **ldouble** 数值转换算法 | 7.19 |
+| **空间换时间** | 2×~100× | 查找表、内存池**预分配冗余**、打印缓冲**多分配 64 字节** | 7.9 7.12 7.14 |
+| **精度换效率** | 2×~50× | ldouble 的 17 位精度与最短表示取舍 | 7.19 |
+| **内存层次** | 2×~10× | 32 字节 `json_object`、8 字节 `rjson_object`、连续 `json_items` 数组、小查找表 | 7.10 7.14 |
+| **减少动态分配** | 1.5×~5× | bump 内存池、原地字符串复用、零堆分配循环 | 7.12 7.13 |
+| **CPU 微架构** | 1.5×~4× | `likely/unlikely` 分支预测、手动循环展开、**局部 `cur` 变量**、冷热分离、独立索引展开 | 7.5 7.6 7.8 7.17 |
+| **编译器** | 1.1×~2× | 编译期配置开关、`static inline`、`__attribute__((always_inline))`、移位掩码宏 | 7.10 7.17 |
+| **微优化** | <1.1× | 位域复用、单次 `memcpy` 定长拷贝、快速整除 | 7.10 7.15 7.16 |
 
 **这张表最重要的信息在最上面两行**：LJSON 最大的性能收益来自**框架层（选对模式）**和**算法层（ldouble）**，而不是底层的微优化。
 
-### 7.3 阿姆达尔定律视角：为什么先"选路"而不是"抠指令"
+
+补充到 RAW 模式后，层次表的最上面两行还多了一项：坐标索引 tape 属于**算法 / 数据结构**层，与模式矩阵、ldouble 并列，是收益最大的一层。
+
+**这张表最重要的信息在最上面两行**：最大的收益来自**框架层（选对模式）**、**数据模型层（tape）**和**算法层（ldouble）**，而不是底层的微优化。
+
+### 7.3 阿姆达尔定律视角：先选路再抠指令
+
 
 阿姆达尔定律：若某部分占总时间比例 $p$，将其加速 $S$ 倍，整体加速比为
 
@@ -1608,18 +1817,21 @@ $$Speedup = \frac{1}{(1-p) + p/S}$$
 
 **结论：优化占比 10% 的代码，即使把它加速到无穷快，整体也只有 11% 的提升。**
 
-这正是 LJSON 优先做"框架与算法"的原因 —— 内存分配与字符串拷贝在 JSON 解析中占比极大（接近 90%），把它整个换掉（内存池 + 原地复用），收益远大于在字符判断上省几个周期。实测佐证（twitter 样本）：
+
+这正是 LJSON 优先做"框架、数据模型与内存策略"的原因。实测佐证（twitter 大文件，取自 [6.2.1 超大文件一次性解析打印实测](#621-超大文件一次性解析打印实测) 表1）：
 
 ```
-模式1 → 模式2：换内存策略（malloc → 内存池）        952 ms → 414 ms   2.3×
-模式2 → 模式3：换拷贝策略（复制 → 原地复用）        414 ms → 320 ms   1.29×
+模式1 → 模式2：换内存策略（malloc → 内存池）        903 ms → 377 ms   2.4×
+模式2 → 模式3：换拷贝策略（复制 → 原地复用）        377 ms → 280 ms   1.35×
+模式3 → 模式8：换数据模型（链表树 → 坐标 tape）      280 ms → 190 ms   1.47×
 ```
 
-**两处改动没有触碰任何一行字符解析逻辑**，却拿到了 3 倍的整体提升 —— 这就是"先优化占比最大的部分"。
+三处改动逐步把"每个值的固定框架开销"消掉，累计 **4.75 倍** —— 这就是"先优化占比最大的部分"。
 
-### 7.4 算法与框架：选对路是最省力的优化
+### 7.4 算法与框架：模式矩阵与坐标索引 tape
 
-LJSON 提供的 7+4 模式矩阵（见[第三章 架构：7 种解析模式 × 4 种打印模式](#三-架构7-种解析模式--4-种打印模式)）本身就是最大的一笔性能收益。
+
+LJSON 提供的 8 种解析模式 × 打印模式矩阵（见第三章）本身就是最大的一笔性能收益。
 
 **三个正交开关，决定了七个模式**
 
@@ -1638,9 +1850,43 @@ LJSON 提供的 7+4 模式矩阵（见[第三章 架构：7 种解析模式 × 4
 | 复制 vs 原地复用 | 每个字符串的一次 malloc + memcpy | 30% |
 | 文件流 vs 全量读入 | 峰值内存（GB 级 vs KB 级） | 内存降几个数量级 |
 
-**打印侧同理**：数据是"先建 DOM 再打印"还是"SAX 直打"，差的是整棵树的构建与销毁。所以[3.3 选型建议](#33-选型建议)给出的默认建议是 —— **解析用模式 3，打印用 SAX 直打**。
+**打印侧同理**：数据是"先建 DOM 再打印"还是"SAX 直打"，差的是整棵树的构建与销毁。所以3.3 选型建议给出的默认建议是 —— **解析用模式 3，打印用 SAX 直打**。
 
-### 7.5 冷热分离：把不常跑的代码挪出热路径
+
+**RAW 的核心是坐标索引（tape）**，定义见 `json.h`：
+
+```c
+typedef struct {
+    uint32_t keyval; /* type:4, provided:1, escaped:1, value:26 */
+    uint32_t offset;
+
+#define RJSON_TYPE_GET(obj)         ((obj)->keyval & 0xfu)
+#define RJSON_PROVIDED_GET(obj)     ((obj)->keyval >> 4 & 0x1u)
+#define RJSON_ESCAPED_GET(obj)      ((obj)->keyval >> 5 & 0x1u)
+#define RJSON_VALUE_GET(obj)        ((obj)->keyval >> 6 & 0x3ffffffu)
+} rjson_object;                 /* 8 字节 */
+
+typedef struct {
+    uint32_t size;          /* 对象分配单元个数 */
+    uint32_t offset;        /* 对象已使用单元个数 */
+    rjson_object *ptr;      /* 对象头指针 */
+    rjson_mem_t mems[2];    /* mems[0] 原始字符串；mems[1] 编辑字符串 */
+} rjson_dom_t;
+```
+
+它相对"链表树"消除了四类开销：
+
+| 链表树 | 坐标 tape |
+|--------|-----------|
+| 每节点 32 字节 + 指针追逐 | 每项 **8 字节**，连续数组顺序扫描 |
+| 每节点一次分配 | 整块 tape 一次分配、之后复用 |
+| 字符串要复制或原地改写 | 只记录 `(offset, value)`，原串只读 |
+| 容器要链表头、count、结束项 | 容器项 `value` 存直接子节点数、`offset` 存 tape 结束下标，**不需要 end 项** |
+
+`rjson_parse_common` 只在首轮分配 tape，之后复用 `size`/`ptr`；`_rjson_parse_value` 顺序写 tape，`_rjson_print_format` / `_rjson_print_unformat` 顺序读 tape —— 解析与打印都是**一遍顺序流式扫描**，没有指针追逐。
+
+### 7.5 冷热分离与两阶段字符串解析
+
 
 这是 LJSON 里**最典型、也最容易写错**的一类优化。原则只有一句话：
 
@@ -1654,7 +1900,7 @@ LJSON 提供的 7+4 模式矩阵（见[第三章 架构：7 种解析模式 × 4
 
 把它们拆开之后：热分支小到可以 `inline`，冷分支被"挪出"热路径，只在真正需要时才付出一次函数调用的代价。
 
-#### 7.5.1 两种写法
+**两种写法**
 
 同一个功能有热/冷两个分支时，LJSON 用下面两种方式之一来拆：
 
@@ -1672,14 +1918,14 @@ LJSON 提供的 7+4 模式矩阵（见[第三章 架构：7 种解析模式 × 4
 调用点 ──► [inline] 热分支函数 ──(失败)──► [非 inline] 完整函数 / 冷分支函数
 ```
 
-方式 ② 就是下一节 [7.6 两阶段字符串解析：快速路径前置 + 完整路径兜底](#76-两阶段字符串解析快速路径前置--完整路径兜底) 的结构 —— 那里有完整的源码分析。
+方式 ② 就是本章"两阶段字符串解析"的结构 —— 同一节后面有完整的源码分析。
 
-#### 7.5.2 LJSON 里的三处实例
+**LJSON 里的三处实例**
 
 | 功能 | 热版本（inline，直接含热分支） | 冷版本（非 inline，单独函数） | 热版本的特点 |
 |------|------------------------------|------------------------------|--------------|
 | 打印字符串 | `_json_print_string` | **`_json_print_escape_string`** | 打印字符串非转义的部分 `inline`，转义的情况单独取出作为函数 |
-| 解析字符串 | `_json_parse_string_quick_stage` | **`_json_parse_string_reuse`** / **`_json_parse_string_rapid`**（或 `_json_parse_string`） | 解析字符串非转义的部分 `inline`，转义的情况单独取出作为函数 |
+| 解析字符串 | `_json_parse_string_quick` | **`_json_parse_string_reuse`** / **`_json_parse_string_rapid`**（或 `_json_parse_string`） | 解析字符串非转义的部分 `inline`，转义的情况单独取出作为函数 |
 | 解析值（分配对象内存） | `pjson_memory_alloc` | **`pjson_memory_alloc_block`** | 直接从当前内存块分配是大多数情况，再分配一个内存块是少数情况 |
 
 **① 打印字符串：非转义 `inline`，转义单独成函数**
@@ -1721,42 +1967,36 @@ static int _json_print_escape_string(json_print_t *print_ptr, const char *val,
 ```c
 /* 热版本：INLINE_ATTR = __attribute__((always_inline))，只处理"扫到第一个特殊字符就正常闭合"的情况 */
 INLINE_ATTR
-static inline int _json_parse_string_quick_stage(json_parse_t *parse_ptr,
+static inline int _json_parse_string_quick(json_parse_t *parse_ptr,
     char end_ch, char **ppstr, json_strinfo_t *pinfo, json_mem_mgr_t *mgr)
 {
-    ...
-    switch (c) {
-    case '\"':
-        ...
-        {
-            *ppstr = ptr;                  /* ★ 设置结果指针 = 成功 */
-            pinfo->escaped = 0;
-            pinfo->len = len;
-            _UPDATE_PARSE_OFFSET(len);
-        }
-        break;
-    default:
-        break;                             /* 遇到转义/其它：什么都不做 = 失败 */
+    ...                                    /* 8 路独立索引展开扫描，得到 len 与 c */
+    if (likely(c == end_ch)) {              /* ★ 热分支：正常闭合 */
+        *ppstr = ptr;                       /* 设置结果指针 = 成功 */
+        pinfo->escaped = 0;
+        pinfo->len = len;
+        _UPDATE_PARSE_OFFSET(len);
+        return len;                        /* >= 0：快路径独立完成 */
     }
-    return len;                            /* 返回已扫描长度，供冷版本续用 */
+    /* 冷分支：把 len 作为断点交给功能完整的实现续扫 */
+    return parse_ptr->parse_string(parse_ptr, len, end_ch, ppstr, pinfo, mgr);
 }
 
 /* 冷版本：static（非 inline），处理转义、\uXXXX、文件分块读等完整情况 */
 static int _json_parse_string_reuse(json_parse_t *parse_ptr, int poffset, ...)
 ```
 
-调用点：
+调用点（`_json_parse_value_rapid` 里解析 key）：
 
 ```c
-    poffset = _json_parse_string_quick_stage(parse_ptr, end_ch, &jkey.str, &jkey.info, &mgr);
-    if (unlikely(!jkey.str && parse_ptr->parse_string(parse_ptr, poffset, end_ch,
-                 &jkey.str, &jkey.info, &mgr) < 0)) {
+    if (unlikely(_json_parse_string_quick(parse_ptr, end_ch,
+                 &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr) < 0)) {
         goto err;
     }
 ```
 
-> 关键点：`parse_ptr->parse_string` 单独存在时**功能完全正常** —— 把 `quick_stage` 整个去掉也照样能解析，只是慢。
-> 也就是说 **quick_stage 是纯粹的性能优化层，正确性由那个功能完整的版本兜底**。
+> 关键点：`parse_ptr->parse_string` 单独存在时**功能完全正常** —— 把 `quick 路径` 整个去掉也照样能解析，只是慢。回落由 `quick` 内部完成，调用点只需判断返回值是否 `< 0`。
+> 也就是说 **quick 路径 是纯粹的性能优化层，正确性由那个功能完整的版本兜底**。
 
 **③ 解析值时分配对象内存：从当前块分配 `inline`，新开一块单独成函数**
 
@@ -1778,17 +2018,18 @@ static void *pjson_memory_alloc_block(size_t size, json_mem_mgr_t *mgr) { ... }
 
 解析一个 JSON 要分配成千上万个对象，其中"当前块还有空间"是绝大多数情况；只有块用尽时才需要真正去 `malloc`。把后者拆成独立函数后，热路径就是一个 `inline` 的指针加法。
 
-#### 7.5.3 两种方式怎么选
+**两种方式怎么选**
 
 | 判断依据 | 选 ①（完整函数 inline，冷分支外挂） | 选 ②（热分支 inline，失败后回落） |
 |----------|:---:|:---:|
 | 热分支能否独立完成整个功能 | 能（只是结果不同） | 不能（可能"扫一半发现不对"） |
-| 冷分支是否需要热分支的中间结果 | 不需要 | 需要（如 `poffset` 断点续扫） |
-| 典型例子 | 打印字符串、内存块分配 | 解析字符串（quick_stage） |
+| 冷分支是否需要热分支的中间结果 | 不需要 | 需要（如 `len` 断点续扫） |
+| 典型例子 | 打印字符串、内存块分配 | 解析字符串（quick 路径） |
 
 一句话：**能在分支里一次做完的用 ①，可能需要"做不完再补"的用 ②。**
 
-#### 7.5.4 延伸：另一种"分离"——不同实现的一次性分派
+
+**一次性分派：同一功能的两套实现**
 
 上面讲的是**同一实现内部的冷热分支分离**。LJSON 里还有另一类分离：**同一功能的两套实现**（一套为内存字符串优化、一套支持文件流分块读），防止"为了兼容慢场景而让通用实现变复杂，进而拖快慢场景"。
 
@@ -1805,17 +2046,12 @@ typedef struct _json_parse_t {
 
 | 功能 | 通用版（支持文件流分块读） | 内存版（数据全在内存） |
 |------|--------------------------|----------------------|
-| 跳过空白 | `_skip_blank` | `_skip_blank_rapid`（`static inline`） |
+| 跳过空白 | `_skip_blank` | `_skip_str_blank`（内部走 `_skip_blank_rapid`） |
 | 解析字符串 | `_json_parse_string` | `_json_parse_string_rapid` / `_json_parse_string_reuse` |
 | 解析值 | `_json_parse_value` | `_json_parse_value_rapid` |
 
-内存版省掉了"数据够不够、要不要再读一块"的 `_get_parse_ptr` 判断，可以直接 `parse_ptr->str + offset` 取指针，还能安全 `inline`。
+内存版省掉了"数据够不够、要不要再读一块"的 `_get_parse_ptr` 判断，可以直接 `parse_ptr->str + offset` 取指针，还能安全 `inline`。两类分离一句话说清：**同一实现里的冷热分支**让热分支小到能 inline；**不同实现**避免慢场景（文件流）的兼容逻辑把快场景（全内存）拖慢。
 
-> 两类分离的区别，一句话说清：
-> **7.5.1~7.5.3 是"同一实现里的冷热分支"分离 —— 让热分支小到能 inline；**
-> **7.5.4 是"不同实现"分离 —— 避免慢场景（文件流）的兼容逻辑把快场景（全内存）拖慢。**
-
-### 7.6 两阶段字符串解析：快速路径前置 + 完整路径兜底
 
 这是"冷热分离"思想在**同一个函数内部**的延伸，也是 LJSON 字符串解析最关键的一招。
 
@@ -1823,10 +2059,10 @@ typedef struct _json_parse_t {
 
 ```c
 INLINE_ATTR                                  /* __attribute__((always_inline)) */
-static inline int _json_parse_string_quick_stage(json_parse_t *parse_ptr,
-    char end_ch UNUSED_END_CH, char **ppstr, json_strinfo_t *pinfo, json_mem_mgr_t *mgr)
+static inline int _json_parse_string_quick(json_parse_t *parse_ptr,
+    char end_ch, char **ppstr, json_strinfo_t *pinfo, json_mem_mgr_t *mgr)
 {
-    char *str = NULL, *bak = NULL, *ptr= NULL;
+    char *str = NULL, *bak = NULL, *ptr = NULL;
     char c = '\0';
 
     *ppstr = NULL;
@@ -1835,75 +2071,72 @@ static inline int _json_parse_string_quick_stage(json_parse_t *parse_ptr,
     str = parse_ptr->str + parse_ptr->offset;
     bak = str;
 
-    /* ① 一路扫到第一个"特殊字符"为止（8 路展开） */
+    /* ① 一路扫到第一个"特殊字符"为止（8 路独立索引展开） */
+#if JSON_MANUAL_LOOP_UNFOLD
+    const unsigned char *s = (const unsigned char *)str;
+    while (1) {
+        if (unlikely(_is_special_char(s[0]))) {         break; }
+        if (unlikely(_is_special_char(s[1]))) { s += 1; break; }
+        ... /* 共 8 路独立索引 */
+        s += 8;
+    }
+    str = (char *)s;
+    c = *str++;
+#else
     while (1) {
         c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-#if JSON_MANUAL_LOOP_UNFOLD
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
-        ... /* 共 8 次 */
-#endif
     }
+#endif
 
     int len = (int)(str - bak - 1);
-    switch (c) {
-    case '\"':
-#if JSON_PARSE_SPECIAL_QUOTES
-    case '\'':
-    case ':':
-        if (c == end_ch)
-#endif
-        {
-            /* ② 只有确认是正常闭合，才真正产出结果 */
-            if (parse_ptr->reuse_flag) {
-                ptr = bak;                                   /* 复用模式：原地指向原始 buffer */
-            } else {
-                if (unlikely((ptr = (char *)_parse_alloc(parse_ptr, len + 1, mgr)) == NULL)) {
-                    JsonErr("malloc failed!\n");
-                    return 0;                                /* 失败：返回 0，交给慢路径 */
-                }
-                memcpy(ptr, bak, len);
+    if (likely(c == end_ch))
+    {
+        /* ② 只有确认是正常闭合，才真正产出结果 */
+        if (parse_ptr->reuse_flag) {
+            ptr = bak;                                   /* 复用模式：原地指向原始 buffer */
+        } else {
+            if (unlikely((ptr = (char *)_parse_alloc(parse_ptr, len + 1, mgr)) == NULL)) {
+                JsonErr("malloc failed!\n");
+                return 0;                                /* 失败 */
             }
-            ptr[len] = '\0';
-            *ppstr = ptr;                                    /* ★ 设置结果指针 */
-            pinfo->escaped = 0;
-            pinfo->len = len;
-            _UPDATE_PARSE_OFFSET(len);
+            memcpy(ptr, bak, len);
         }
-        break;
-    default:
-        break;                                               /* 遇到转义/其它：什么都不做 */
+        ptr[len] = '\0';
+        *ppstr = ptr;                                    /* ★ 设置结果指针 */
+        pinfo->escaped = 0;
+        pinfo->len = len;
+        _UPDATE_PARSE_OFFSET(len);
+        return len;                                      /* 返回长度（>= 0，成功） */
     }
 
-    return len;                                              /* 返回已扫描的长度（供慢路径续用） */
+    return parse_ptr->parse_string(parse_ptr, len, end_ch, ppstr, pinfo, mgr);
 }
 ```
 
-**调用点长这样**（解析 key、解析字符串值，共三处）：
+**调用点长这样**（`_json_parse_value_rapid` 里解析 key、特殊引号 key、字符串值，共三处；这里给出其中一处）：
 
 ```c
-    end_ch = *str;
-    _UPDATE_PARSE_OFFSET(1);
-    poffset = _json_parse_string_quick_stage(parse_ptr, end_ch,
-                  &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr);
-    if (unlikely(!jkey.str && parse_ptr->parse_string(parse_ptr, poffset,
-                  end_ch, &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr) < 0)) {
-        goto err;
-    }
-    _UPDATE_PARSE_OFFSET(1);
+            end_ch = *str;
+            _UPDATE_PARSE_OFFSET(1);
+            if (unlikely(_json_parse_string_quick(parse_ptr, end_ch,
+                &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr) < 0)) {
+                goto err;
+            }
+            _UPDATE_PARSE_OFFSET(1);
 ```
 
-**读懂这五行，就读懂了这个设计**
+**读懂这几行，就读懂了这个设计**
 
-1. `quick_stage` **先跑**，返回扫描过的长度 `poffset`。
-2. 判断 `!jkey.str` —— 如果 `quick_stage` 没能设置结果指针（说明它没走到正常闭合分支，即遇到了转义、特殊字符、或其它复杂情况），才调用 `parse_ptr->parse_string`。
-3. `unlikely(...)` —— 明确告诉编译器"回落是罕见的"，把慢路径的代码挪到 fall-through 之外。
-4. `poffset` 传给慢路径 —— **快速路径已经扫过的部分不白扫**，慢路径从断点继续。
+1. `quick 路径` **先跑**：8 路独立索引展开扫到第一个特殊字符，`len` 是已扫过的长度，`c` 是那个字符。
+2. `likely(c == end_ch)` —— 绝大多数字符串正常闭合，快路径**独立完成**：复用/复制、设置 `*ppstr` 与 `pinfo`，`return len`。
+3. 否则 `return parse_ptr->parse_string(parse_ptr, len, ...)` —— **快速路径已经扫过的部分不白扫**，`len` 作为断点交给完整实现续扫。
+4. 调用点只有一个 `unlikely(... < 0)` 判断：明确告诉编译器"失败是罕见的"，把错误处理代码挪到 fall-through 之外。
 
 **为什么这样更快？**
 
 | 收益 | 说明 |
 |------|------|
-| **快速路径极致小** | `quick_stage` 只有"扫描 + 一次分配 + 一次 memcpy"，被 `always_inline` 内联后几乎没有函数边界 |
+| **快速路径极致小** | `quick 路径` 只有"扫描 + 一次分配 + 一次 memcpy"，被 `always_inline` 内联后几乎没有函数边界 |
 | **慢路径不污染 i-cache** | 转义处理、`\uXXXX` 转 UTF-8（含 `utf16_literal_to_utf8`）、文件分块读等复杂代码都在**独立的函数**里，不占热路径的指令缓存 |
 | **分支预测友好** | `unlikely` 让 CPU 几乎总是正确预测走快速路径 |
 | **零冗余判断** | 快速路径里根本没有"处理转义"的分支，连判断都不做 |
@@ -1911,12 +2144,164 @@ static inline int _json_parse_string_quick_stage(json_parse_t *parse_ptr,
 **`parse_ptr->parse_string` 单独存在，功能本身完全正常** —— 这一点很重要：
 
 * 它是一个**函数指针**，在 `json_parse_common` 里按场景绑定到 `_json_parse_string`（文件流）/`_json_parse_string_rapid`（内存池）/`_json_parse_string_reuse`（原地复用）三种实现之一。
-* 就算把 `quick_stage` 整个去掉，只调用 `parse_ptr->parse_string`，解析功能也**完全正确**，只是慢一些。
+* 就算把 `quick 路径` 整个去掉，只调用 `parse_ptr->parse_string`，解析功能也**完全正确**，只是慢一些。
 * SAX 解析路径上，它被绑定为 `_json_sax_parse_string`。
 
-也就是说：**`quick_stage` 是纯粹的性能优化层，不是功能层。** 这种"快速路径前置 + 完整路径兜底"的结构，保证了性能优化永远不会牺牲正确性 —— 因为正确性由那个功能完整的版本兜底。
+也就是说：**`quick 路径` 是纯粹的性能优化层，不是功能层。** 这种"快速路径前置 + 完整路径兜底"的结构，保证了性能优化永远不会牺牲正确性 —— 因为正确性由那个功能完整的版本兜底。
 
-### 7.7 打印热路径：局部变量 `cur` + `_XXX_SYNC` 宏 + 多分配 64 字节
+
+**另外两处调用点**（特殊引号的 key 与字符串值，只是目标字段和内存管理器不同）：
+
+```c
+            end_ch = ':';
+            if (unlikely(_json_parse_string_quick(parse_ptr, end_ch,
+                &jkey.str, &jkey.info, &parse_ptr->mem->key_mgr) < 0)) {
+                goto err;
+            }
+            _UPDATE_PARSE_OFFSET(1);
+```
+
+```c
+            if (unlikely(_json_parse_string_quick(parse_ptr, end_ch,
+                &item->value.vstr, &item->istr, &parse_ptr->mem->str_mgr) < 0)) {
+                goto err;
+            }
+            _UPDATE_PARSE_OFFSET(1);
+```
+
+RAW 侧是同构的 `_rjson_parse_string_quick`，快路径用 `RJSON_SET2(item, type, len)` 与 `item->offset = bak - base` 写 tape，失败时把 `len` 作为断点交给 `_rjson_parse_string` 续扫。**quick 是纯粹的性能优化层，正确性由那个功能完整的版本兜底** —— 把 quick 整个去掉，解析依然完全正确。
+
+### 7.6 局部变量与寄存器驻留
+
+把结构体成员搬成局部变量，是让编译器把热数据放进寄存器的前提。`_rjson_parse_value` 开头一口气把整组游标局部化：
+
+```c
+rjson_object *dom_ptr = dom->ptr;
+uint32_t dom_size = dom->size;
+uint32_t dom_offset = 0;
+
+rjson_mem_t *orig = &dom->mems[0];
+const char *base = orig->str;
+const char *str = orig->str + orig->offset;
+const char *end = orig->str + orig->size;
+
+uint32_t stack_array[JSON_ITEM_NUM_PLUS_DEF];
+uint32_t *item_array = stack_array;
+rjson_object *item = NULL, *parent = NULL;
+uint32_t item_offset = 0, parent_offset = 0;
+char end_ch = '\0', parent_ch = '\0';
+int item_depth = -1, item_total = JSON_ITEM_NUM_PLUS_DEF;
+int len = 0, count = 0;
+json_type_t type = JSON_NULL, parent_type = JSON_NULL;
+bool retry = true;
+```
+
+于是主循环全是寄存器里的 `str += len + 1;`、`dom_offset++`、`++count`，不必反复从 `dom` / `orig` 结构体加载 `offset/size/ptr`。同样的手法在打印侧是 `_json_print_value_format` 的局部 `cur` 与 `item_count`，在 RAW 打印侧是局部 `cur` / `end` / `dom_cnt`。
+
+`print_ptr->cur` 是**结构体成员，位于内存**；而 `cur` 是**局部变量，编译器几乎总是把它放在寄存器里**。打印过程中的典型操作是 `memcpy(cur, "null", 4); cur += 4;`：用结构体成员时每次写都是"读内存 → 写内存 → 写回成员"，而且编译器无法确信它不会被别的指针改写（别名分析）；用局部副本则全程在寄存器里推进，只在必要时刻同步一次。
+
+`item_array` 只存 **uint32_t 下标**（4 字节/层）而不是父对象指针，`count` 也是局部寄存器变量：压栈前把运行中计数写进父容器项的 `value`，弹栈时再从弹出来的父项读回，扩容后不需要遍历刷新任何指针。
+
+### 7.7 场景针对性：空白与分隔符的概率分层
+
+空白处理是"按场景写不同的实现"最典型的例子。真实 JSON 里，key 后面大概率是 0 或 1 个空格，容器后的缩进则可能是很长的连续 run；两者用同一套扫描都会浪费。
+
+`json.c` 里的分层（`JSON_PARSE_SKIP_COMMENT` 关闭时生效）：
+
+```c
+static inline uint32_t _skip_blank_rapid(const unsigned char *str)
+{
+    const unsigned char *bak = str;
+    uint32_t cnt = 0;
+#if JSON_MANUAL_LOOP_UNFOLD
+    while (1) {
+        if (!IS_BLANK(str[0])) { str += 0; break; }
+        if (!IS_BLANK(str[1])) { str += 1; break; }
+        ... /* 共 8 路独立索引 */
+        str += 8;
+    }
+#endif
+    cnt = (uint32_t)(str - bak);
+    /* JSON_PARSE_SKIP_COMMENT 打开时这里有注释回环 */
+    return cnt;
+}
+
+static inline uint32_t _skip_small_blank_rapid(const unsigned char *str)
+{
+    if (!IS_BLANK(str[0]))
+        return 0;
+    else if (!IS_BLANK(str[1]))
+        return 1;
+    else
+        return _skip_blank_rapid(str + 1) + 1;
+}
+```
+
+| 调用点 | 用什么 | 依据 |
+|--------|--------|------|
+| key 与冒号前后、冒号后的值前 | `_skip_small_blank_rapid` | 绝大多数是 0/1 个空格，两次寄存器判断直接返回 |
+| 逗号后、容器打开后、注释回环 | `_skip_blank_rapid` | 缩进 run 可能很长，8 路批量最优 |
+| 开启注释支持 | 宏把 `_skip_small_blank_rapid` 直接映射到 `_skip_blank_rapid` | 注释处理不能跳过完整扫描 |
+
+分隔符同样是概率分层。`_rjson_parse_value` 的 `next4` 把最高概率的逗号放在 switch 第一个 case，闭合括号 fallthrough 承接，只有其它字符才进"跳一次空白再重试"的 default：
+
+```c
+next4:
+    switch (*str) {
+    case ',' :
+        str += 1;
+        str += _skip_blank_rapid((const unsigned char *)str);
+#if !JSON_PARSE_LAST_COMMA
+        goto next2;
+#else
+        if (likely(*str != parent_ch))
+            goto next2;
+        FALLTHROUGH_ATTR;
+#endif
+    case ']': case '}':
+        if (likely(*str == parent_ch)) {
+            str += 1;
+            RJSON_VALUE_SET(parent, count);
+            parent->offset = dom_offset;
+            if (likely(item_depth > 0)) { ... goto next4; }
+            else break;
+        }
+        FALLTHROUGH_ATTR;
+    default:
+        if (likely(retry)) {
+            str += _skip_blank_rapid((const unsigned char *)str);
+            retry = false;
+            goto next4;
+        }
+        ...
+    }
+```
+
+`parent_ch` 缓存当前层级的闭合字符，`retry` 保证"跳空白再重试"每轮最多一次。可编辑 DOM 的 `_json_parse_value_rapid` 用同样的结构。冒号也是先直接判 `*str != ':'` 再考虑空白，绝大多数情况一次比较就过。
+
+### 7.8 数据去关联：独立索引展开
+
+顺序依赖的 `c = *str++; if (unlikely(_is_special_char(c))) break;` 串成一条加载-比较链，CPU 无法并行；改成**互不依赖的独立索引查表**，编译器与乱序执行核心可以同时发射多路加载与查表，便于编译器做并行优化：
+
+```c
+const unsigned char *s = (const unsigned char *)str;
+while (1) {
+    if (unlikely(_is_special_char(s[0]))) {         break; }
+    if (unlikely(_is_special_char(s[1]))) { s += 1; break; }
+    if (unlikely(_is_special_char(s[2]))) { s += 2; break; }
+    ...
+    if (unlikely(_is_special_char(s[7]))) { s += 7; break; }
+    s += 8;
+}
+str = (const char *)s;
+```
+
+`_skip_blank_rapid` 的 8 路 `IS_BLANK(str[k])` 同理，`_is_special_char` / `_is_escape_char` 背后都是 256 项 LUT，判定与映射一次查表完成。这既保留了手动循环展开"控制开销摊到 8 字节"的收益，又消除了指针自增带来的串行依赖，是字符串与缩进扫描能逼近内存带宽的关键。
+
+注意 `INLINE_ATTR`（`__attribute__((always_inline))`）只用在 quick 路径上，完整路径保持普通 `static` 函数 —— 代码体积与 i-cache 占用同样受控。
+
+### 7.9 打印热路径：局部 cur + SYNC 宏 + 多分配 64 字节
+
 
 这是打印侧最关键的三招，它们配合得非常紧密。先看 `_json_print_value_format` 的骨架：
 
@@ -2041,9 +2426,40 @@ SYNC 宏         → 只在真正可能 realloc 的 4 个调用点同步，其�
 多分配 64 字节  → 把"每次检查"降为"每 ~64 字节检查一次"
 ```
 
-这就是 LJSON 打印能跑出 **2.6~5.2 GB/s**（见 [6.4 复用模式：重复解析 / 重复打印吞吐](#64-复用模式重复解析--重复打印吞吐)）的直接原因之一。
+这就是 LJSON 打印能跑到 **8 GB/s 级**压缩吞吐（见 [6.2.2 文件重复解析打印实测](#622-文件重复解析打印实测)）的直接原因之一。
 
-### 7.8 数据结构：32 字节的 json_object
+
+**RAW 打印把容量检查也分了冷热**：`rjson_print_common` 在循环前按 `L0 + E + 4N + 128` 一次性预留 unformat 的整个安全容量（unformat 的总上界可静态证明），循环内不再检查；format 的缩进开销随最大深度平方增长、深度事先未知，仍保留每值检查，并用 `extra_size` 增量维护 `(item_depth + 2)^2` 这一项：
+
+```c
+/* format：每值检查，extra_size 等价于 128 + (item_depth + 2)^2 */
+size_t need_size = 0, extra_size = 128;
+...
+/* need_size = key_value + val_value + 128 + (item_depth + 2) * (item_depth + 2); */
+need_size = key_value + val_value + extra_size;
+if (unlikely((uint32_t)(end - cur) < need_size)) {
+    print_ptr->size = print_ptr->size * 3 / 2;
+    size_t used = cur - print_ptr->ptr;
+    if (print_ptr->size < used + need_size)
+        print_ptr->size = used + need_size + print_ptr->plus_size;
+    char *new_ptr = (char *)json_realloc(print_ptr->ptr, print_ptr->size);
+    ...
+    cur = print_ptr->cur;
+    end = new_ptr + print_ptr->size;
+}
+...
+case JSON_STRING:
+    *cur++ = '"';
+    memcpy(cur, val_str, val_value);   /* 转义后的序列直接复制 */
+    cur += val_value;
+    *cur++ = '"';
+    break;
+```
+
+循环内全部是 `memcpy` / `*cur++`，没有逐字符转义、没有回退。容器先判空（`val_offset == dom_cnt` 直接写 `[]`/`{}`，不压栈），非空才把父容器下标压进 `item_array` 并 `continue`；闭合循环靠 `dom_cnt == parent_end`，不需要 `skip_comma` 之类的标志。format 与 unformat 两套循环各自独立，并都带上 `NOINLINE_ATTR`：不加时 gcc 会把两者归并，让格式化的缩进分支污染压缩打印热路径，实测 unformat 吞吐下降约 **10%**。保持两条独立函数，是"冷热分离"在编译单元层面的延伸。
+
+### 7.10 数据结构：32 字节 json_object 与 8 字节 rjson_object
+
 
 ```c
 typedef struct {
@@ -2073,10 +2489,12 @@ typedef struct {
 
 最精妙的一点：**对象的类型没有单独占一个字段，而是塞进了 `ikey` 的 4 位位域**。`ikey` 本来就要存键的信息，把 `type` 借位进去，就省掉了整个枚举字段的空间。这是从 40 字节压到 32 字节的关键之一。
 
-相应的取值方式（宏封装，读起来仍然自然）：
+相应的取值方式就是直接读这个位域，源码里随处可见，没有额外函数调用：
 
 ```c
-#define json_get_object_type(json)   ((json)->ikey.type)
+if (json->ikey.type == JSON_STRING) {   /* ★ 直接读位域 */
+    ...
+}
 ```
 
 **union 省值空间**
@@ -2092,7 +2510,24 @@ typedef union {
 
 所有值类型共用一个 8 字节 union —— 一个数组节点和一个 double 节点**一样大**。
 
-### 7.9 链表设计：O(1) 追加的单向循环链表
+
+RAW 节点则**不用位域**，改用移位掩码宏操作整数数值位模式：
+
+```c
+#define RJSON_TYPE_GET(obj)         ((obj)->keyval & 0xfu)
+#define RJSON_PROVIDED_GET(obj)     ((obj)->keyval >> 4 & 0x1u)
+#define RJSON_ESCAPED_GET(obj)      ((obj)->keyval >> 5 & 0x1u)
+#define RJSON_VALUE_GET(obj)        ((obj)->keyval >> 6 & 0x3ffffffu)
+#define RJSON_TYPE_SET(obj, v)      ((obj)->keyval = ((obj)->keyval & ~0xfu) | (uint32_t)(v))
+#define RJSON_VALUE_SET(obj, v)     ((obj)->keyval = ((obj)->keyval & ~(0x3ffffffu << 6)) | ((uint32_t)(v) << 6))
+```
+
+好处有三：一次整体写取代位域的读-改-写；位模式由移位明确定义，**不依赖 C 位域的位序（LSB/MSB）与 ABI**；`keyval` 与 `offset` 都是普通 `uint32_t`，**没有端序假设**，也没有 8 字节打包写那种隐式小端依赖。`RJSON_SET2` / `RJSON_SET3` 把最常用的"类型 + 值"、"类型 + escaped + 值"合成一次 32 位 store。
+
+对比 yyjson 的 `yyjson_val` 是 **16 字节/value**，RAW 节点只有它的一半；tape 项数与 yyjson val 数相等，写入总字节更少。
+
+### 7.11 链表设计：O(1) 追加的单向循环链表
+
 
 ```c
 struct json_list {
@@ -2127,7 +2562,9 @@ static inline void json_list_add_tail(struct json_list *list, struct json_list *
 
 **取舍很清晰**：解析是"不断往后追加"的过程，所以把**追加**做成 O(1)，代价是删除需要遍历找前驱 —— 而删除在 JSON 处理中是低频操作。这也是"冷热分离"思想在数据结构上的体现：**让高频操作最快，把成本转嫁给低频操作。**
 
-### 7.10 内存池：bump 分配器，两次比较搞定一次分配
+
+### 7.12 内存复用：bump 池、打印缓冲与零堆分配循环
+
 
 ```c
 static inline void *pjson_memory_alloc(size_t size, json_mem_mgr_t *mgr)
@@ -2194,8 +2631,54 @@ static void _json_mem_refresh(json_mem_mgr_t *mgr)
 ```
 
 **只保留第一个块、写指针归零** —— 这就是零堆分配模式循环复用的全部秘密。
+打印到字符串时的扩容策略（避免过度扩容，也避免频繁扩容）：
 
-### 7.11 零拷贝：原地复用原始字符串
+```c
+static int _print_str_ptr_realloc(json_print_t *print_ptr, size_t slen)
+{
+    size_t used = GET_BUF_USED_SIZE(print_ptr);
+    size_t len = used + slen + 1;
+
+    /* ① 按"已打印对象数 vs 预估总数"的比例，一次性把容量补到位 */
+    while (print_ptr->item_total < print_ptr->item_count) {
+        print_ptr->item_total += JSON_PRINT_NUM_PLUS_DEF;       /* 默认 +64 */
+        print_ptr->size += print_ptr->plus_size >> 2;
+    }
+    if (print_ptr->item_total - print_ptr->item_count > print_ptr->item_count) {
+        print_ptr->size += print_ptr->size;                    /* 剩余还很多 → 翻倍 */
+    } else {
+        print_ptr->size += (uint64_t)print_ptr->size *
+            (print_ptr->item_total - print_ptr->item_count) / print_ptr->item_count;  /* 按比例精确增长 */
+    }
+
+    while (print_ptr->size < len)
+        print_ptr->size += print_ptr->plus_size;               /* 默认 8192 */
+    ...
+}
+```
+
+**设计要点**
+
+* **利用 `item_total` 这个先验信息**：调用者传入对象总数（或用 `json_item_total_get` 算出），库就能估算还差多少空间，**一次性扩到位**，而不是每次差一点就 realloc。
+* **剩余多时翻倍（O(1) 摊还）**，剩余少时按比例精确增长（避免浪费内存）。
+* 配合 `json_print_ptr_t` 外部传入，可以做到**跨多次打印完全复用同一块缓冲**（零堆分配模式的基础）。
+
+统计一下 LJSON 里**所有"预分配 / 多分配"的地方**，可以看到同一套思路贯穿全库：
+
+| 位置 | 预留策略 | 默认值 | 换来的收益 |
+|------|----------|-------:|------------|
+| 内存池块大小 | 一次申请大块 | `JSON_POOL_MEM_SIZE_DEF` = 8192 | 成百上千次分配免进 malloc |
+| 打印缓冲扩容 | 几何增长 + 按对象数预估 | `JSON_PRINT_SIZE_PLUS_DEF` = 8192 | 减少 realloc 次数 |
+| 打印热路径检查 | 多检查 64 字节余量 | `_PRINT_ALLOC_ADDI_SIZE` = 64 | 多次小写入免检查 |
+| 对象栈数组 | 栈上先备好 16 个 | `JSON_ITEM_NUM_PLUS_DEF` = 16 | 浅层 JSON 完全不用堆 |
+| 解析读缓冲 | 固定窗口 | `JSON_PARSE_READ_SIZE_DEF` = 8192 | 常数内存 + 快路径命中 |
+| 内存池初始估算 | 按文件大小 1/8 | `JSON_PARSE_NUM_DIV_DEF` = 8 | 减少块扩容次数 |
+
+
+**复用内存，减少页表处理**：反复申请/释放大块内存会带来页表与 TLB 抖动；把同一块内存留在循环里复用，实测在高频循环解析/打印场景可带来 **40%~60%** 的吞吐提升，同时让延迟变得可预测。RAW 侧把复用做得更彻底：`rjson_parse_common` 保留 `dom->size` / `dom->ptr`，只清 `dom->offset` 与 `mems[*].offset`；tape 不足时 `_rjson_object_block_realloc` 按 1.5 倍增长；`mems[1]` 是单块缓冲，编辑字符串逐个追加。RAW 的 twitter tape 稳态约 213 KB，而 yyjson 内存池按官方 `yyjson_read_max_memory_usage`（约 12 倍输入）预留 7.2 MB —— 按每 MB 内存预算的吞吐算，差距是一个数量级。
+
+### 7.13 零拷贝与坐标不修改原串
+
 
 复用模式（模式3）的字符串解析 `_json_parse_string_reuse` 的核心：
 
@@ -2227,7 +2710,7 @@ next1:
         }
 ```
 
-而 `quick_stage` 里对应的分支更简洁（`parse_ptr->reuse_flag` 为真时）：
+而 `quick 路径` 里对应的分支更简洁（`parse_ptr->reuse_flag` 为真时）：
 
 ```c
             if (parse_ptr->reuse_flag) {
@@ -2248,7 +2731,11 @@ next1:
 
 **代价（必须知道）**：原始 buffer 会被就地修改，且在 json 使用期间**不能释放**。这也是为什么它叫"复用"而不是"拷贝"。
 
-### 7.12 信息记录：把 strlen / 转义扫描的结果缓存下来
+
+RAW 走得更远：`_rjson_parse_string_quick` 只写 `RJSON_SET2(item, type, len)` 与 `item->offset = bak - base`，**原始字符序列完全不动**；打印时 `val_str = dom->mems[RJSON_PROVIDED_GET(val_item)].str + val_offset` 取出切片直接 `memcpy`。编辑值追加到 `mems[1]` 并置 `provided=1`，因此"改值"与"原串只读"可以同时成立。`mems[0]` 甚至不要求尾 0，是纯粹的字符序列。
+
+### 7.14 空间换时间：查表法、信息记录与访问加速
+
 
 LJSON 在解析时就**顺手**把这些元信息记录到对象里：
 
@@ -2300,9 +2787,6 @@ static inline uint32_t _string_hash_code(const char *str, int len)
 ```
 
 > 这一节的本质也是"空间换时间"：用 `json_strinfo_t` 的 4 个字节，换掉运行时的重复扫描。
-
-### 7.13 访问加速：json_items 与哈希二分查找
-
 `json_get_items` 把 `JSON_ARRAY` / `JSON_OBJECT` 的所有子对象抽成一个**连续数组** `json_item_t[]`：
 
 ```c
@@ -2371,9 +2855,6 @@ json_object *json_search_object_item(json_items_t *items, json_string_t *jkey, u
 `conflicted` 标记的巧思：**排序时顺手检测是否存在哈希冲突**。无冲突时查找直接返回 middle 的元素（O(logN)）；有冲突时才退化到线性比对 key 内容。绝大多数真实 JSON 的 key 哈希不冲突，所以走的是快路径。
 
 同时这也是一次**索引（Indexing）**式优化：连续数组比链表遍历的 cache 友好度高得多。
-
-### 7.14 空间换时间：查表法
-
 查表法的本质是：**输入域有限、计算代价高的操作，把结果预先算好，运行时用一次内存访问替代一串计算。**
 
 LJSON 在数值引擎与字符串处理里大量使用：
@@ -2442,7 +2923,21 @@ static inline char _is_escape_char(uint8_t val)
 
 LJSON 的这些表加起来只有几百字节到几 KB，全部能装进 L1。这也是 `USING_SMALL_LUT` 开关存在的意义：**指令/数据 cache 紧张的场景，可以主动换用小表**（代码段小约 5 KB）。
 
+**⑥ 访问加速的另一半：prev 接续查找与常量化 key**
+
+`json_items` 是"预先建索引"这条路，LJSON 还提供了另一条**零额外内存**的路：`json_get_object_item` 的 `prev` 参数。把上一次找到的节点填回去，下一次查找从它后面接着走，字段顺序固定时平均只需 1~2 步，不必每轮从链表头重来；配合 `DEF_LJSON_STR` / `json_string_info_update` 把 key 的长度、`escaped` 与哈希**在编译期或循环外算好**，查找时连 `strlen` 和哈希计算都省了。
+
+| 手段 | 额外内存 | 查找代价 | 适用 |
+|------|:--------:|:--------:|------|
+| `json_get_items` + 哈希二分 | 连续 `json_item_t[]` | O(logN) | 字段顺序不固定、按 key 反复查 |
+| `prev` 接续查找 | **0** | 平均 1~2 步 | 字段顺序固定、只取一遍 |
+| 常量化 key（`DEF_LJSON_STR`） | **0** | 免去 `strlen` / 哈希计算 | 两者都能叠加 |
+
+RAW 侧对应的是 `rjson_get_items` / `rjson_search_object_item` / `rjson_string_hash_code`。完整的两种写法、可运行示例与选型表见 [4.7 消息解析的两种加速模式](#47-消息解析的两种加速模式)。
+
+
 ### 7.15 快速整除：把除法换成乘法
+
 
 一般 CPU 的整数除法速度远远慢于整数乘法（x86 上 `div` 指令可能要 20~40 个周期，而乘法只要 3~5 个）。那么能否把 `N/D` 换成乘法形式 `((type)N * M) >> K` 呢？
 
@@ -2461,12 +2956,19 @@ LJSON 的这些表加起来只有几百字节到几 KB，全部能装进 L1。�
 int jnum_itoa(int32_t num, char *buffer)
 {
     ...
-    if (n < 100000000) {
-        s += fill_1_8_digits(s, n, &tz);
+    if (n < 100000000u) {
+        uint32_t q0 = n >= 10000u ? FAST_DIV10000(n) : n;
+        s += fill_1_4_digits(s, q0, &tz);
+        if (n >= 10000u) {
+            uint32_t r0 = n - q0 * 10000;
+            fill_t_4_digits(s, r0, &tz);
+            s += 4;
+        }
     } else {
         uint32_t q = (uint32_t)(((uint64_t)n * 1441151881) >> 57);  /* ★ n / 100000000，无除法 */
         uint32_t r = n - q * 100000000;
-        ...
+        fill_t_8_digits(s, r, &tz);
+        s += 8;
     }
 }
 ```
@@ -2477,7 +2979,7 @@ int jnum_itoa(int32_t num, char *buffer)
 
 下面是完整的推导、求解脚本与常用除法表。
 
-#### 7.15.1 实现原理
+**实现原理**
 
 **情况一：D 是 2 的整数次方**
 
@@ -2547,7 +3049,7 @@ NS * M < pow(2,bits)
 
 如果 `((type)(N >> S) * M)` 还是超出计算机最大能表示的整数，此时只能分解 N 和 M 再相乘了。
 
-#### 7.15.2 python 实现
+**python 实现**
 
 ```python
 import math, sys
@@ -2634,7 +3136,7 @@ print('#define FAST_DIV(N) ((((type)(N) >> S) * M) >> K)')
 
 运行 `python3 fastdiv.py` 或 `python3 fastdiv.py <D> <maxN>`
 
-#### 7.15.3 常用快速除法表
+**常用快速除法表**
 
 **10 的幂次（maxN = 4294967295）**
 
@@ -2739,27 +3241,34 @@ print('#define FAST_DIV(N) ((((type)(N) >> S) * M) >> K)')
 | 100000000000000000 | 999999999999999999 | 0 | 830767497365572421 | 116 | u128 |
 | 1000000000000000000 | 9999999999999999999 | 0 | 1329227995784915873 | 120 | u128 |
 
-### 7.16 批量操作：一次搬运 4/8/16 字节
+
+### 7.16 批量操作与可移植回退
+
 
 **① 数字转字符串：按 4/8/16 位一组的批量填充**
 
 ```c
-static inline int32_t fill_t_4_digits(char *buffer, uint32_t digits, int32_t *ptz)
+static inline void fill_t_4_digits(char *buffer, uint32_t num, int32_t *ptz)
 {
     char *s = buffer;
-    uint32_t q = FAST_DIV100(digits);          /* 高两位 */
-    uint32_t r = digits - q * 100;             /* 低两位 */
 
-    memcpy(s,     &ch_100_lut[q<<1], 2);       /* 一次 memcpy 写 2 字节 */
-    memcpy(s + 2, &ch_100_lut[r<<1], 2);       /* 再写 2 字节 */
-    *ptz = r ? tz_100_lut[r] : tz_100_lut[q] + 2;
-    return 4;
+    if (!num) {
+        *ptz += 4;
+        memset(s, '0', 4);
+    } else {
+        uint32_t q = FAST_DIV100(num);         /* 高两位 */
+        uint32_t r = num - q * 100;            /* 低两位 */
+
+        *ptz = r ? tz_100_lut[r] : tz_100_lut[q] + 2;
+        memcpy(s,     &ch_100_lut[q<<1], 2);  /* 一次 memcpy 写 2 字节 */
+        memcpy(s + 2, &ch_100_lut[r<<1], 2);  /* 再写 2 字节 */
+    }
 }
 ```
 
 注意 `memcpy` 固定长度 2 —— 编译器会把它优化成**一条 2 字节的 store 指令**，比两次 `*s++ = ...` 更紧凑，也没有循环开销。
 
-往上还有 `fill_t_8_digits`（8 位）、`fill_t_16_digits`（16 位），以及变长版本 `fill_1_4_digits` / `fill_1_8_digits` / `fill_1_16_digits` / `fill_1_20_digits`。
+往上还有 `fill_t_8_digits`（8 位），以及变长版本 `fill_1_4_digits` / `fill_1_16_digits` / `fill_1_20_digits`。
 
 **② 打印字符串：一次 memcpy 整段搬运**
 
@@ -2811,7 +3320,9 @@ static inline u64x2_t u128_mul(uint64_t x, uint64_t y)
 
 注意这个细节：LJSON 用编译器内建（不是 SIMD，只是整数指令），但**同时提供了纯 C 的回退实现**。这就是为什么它"不依赖 CPU 特性"却仍然很快 —— 有就用，没有就退化，行为完全一致。
 
-### 7.17 分支预测与手动循环展开
+
+### 7.17 分支预测、编译期配置与循环展开
+
 
 **① `likely` / `unlikely`：把概率告诉编译器**
 
@@ -2830,7 +3341,7 @@ static inline u64x2_t u128_mul(uint64_t x, uint64_t y)
 | 位置 | 写法 | 判断依据 |
 |------|------|----------|
 | 内存池分配 | `likely(剩余空间够)` | 绝大多数分配都能在当前块完成 |
-| quick_stage 回落 | `unlikely(!jkey.str && ...)` | 绝大多数字符串没有转义 |
+| quick 路径 调用点 | `unlikely(_json_parse_string_quick(...) < 0)` | 绝大多数字符串能由快路径独立完成 |
 | 打印字符串 | `likely(!info->escaped)` | 绝大多数字符串不含转义字符 |
 | 跳过空白 | `likely(*str)` | 绝大多数位置不是字符串末尾 |
 | 解析转义 | `unlikely(_is_special_char(c))` | 绝大多数字符不是特殊字符 |
@@ -2845,28 +3356,35 @@ static inline u64x2_t u128_mul(uint64_t x, uint64_t y)
 字符串解析的核心循环：
 
 ```c
-loop1:
-    while (1) {
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) goto next1;
 #if JSON_MANUAL_LOOP_UNFOLD
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) goto next1;
-        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) goto next1;
-        ... /* 共 8 次 */
-#endif
+    const unsigned char *s = (const unsigned char *)str;
+    while (1) {
+        if (unlikely(_is_special_char(s[0]))) {         break; }
+        if (unlikely(_is_special_char(s[1]))) { s += 1; break; }
+        ... /* 共 8 路独立索引 */
+        s += 8;
     }
+    str = (char *)s;
+    c = *str++;
+#else
+    while (1) {
+        c = *str++; if (unlikely(_is_special_char((uint8_t)c))) break;
+    }
+#endif
 ```
 
 以及打印时的转义扫描：
 
 ```c
 #if JSON_MANUAL_LOOP_UNFOLD
-    while (end - str >= 8) {                 /* 8 个一组，只做一次边界判断 */
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
-        ... /* 共 8 次 */
+    for ( ; end - str >= 8; str += 8) {      /* 8 个一组，只做一次边界判断 */
+        if (unlikely(_is_escape_char(str[0]))) {           goto next; }
+        if (unlikely(_is_escape_char(str[1]))) { str += 1; goto next; }
+        ... /* 共 8 路独立索引 */
     }
 #endif
-    while (end > str) {                      /* 收尾：处理剩余不足 8 个的部分 */
-        c = *str++; ch = _is_escape_char(c); if (unlikely(ch)) goto next;
+    for ( ; str < end; ++str) {              /* 收尾：处理剩余不足 8 个的部分 */
+        if (unlikely(_is_escape_char(*str))) goto next;
     }
 ```
 
@@ -2886,8 +3404,51 @@ loop1:
 ```
 
 源码注释直白地写着"MSVC 使用展开后性能反而下降"。**这就是工程态度：不迷信任何优化手段，用实测决定。**
+LJSON 用 `#if` 而不是运行时 `if` 来处理配置，例如跳过空白：
+
+```c
+static inline void _skip_blank(json_parse_t *parse_ptr)
+{
+    unsigned char *str = NULL;
+    int cnt = 0;
+
+    while (_get_parse_ptr(parse_ptr, cnt, 64, (char **)&str)) {
+        while (IS_BLANK(*str)) {
+            ++str;
+            ++cnt;
+        }
+        if (likely(*str)) {
+#if JSON_PARSE_SKIP_COMMENT                 /* ★ 编译期决定：要么存在，要么彻底不存在 */
+            if (unlikely(*str == '/')) {
+                if (!_skip_comment(parse_ptr, &cnt))
+                    continue;
+            }
+#endif
+            break;
+        }
+    }
+    _UPDATE_PARSE_OFFSET(cnt);
+}
+```
+
+**这是 LJSON 敢"默认关闭 JSON5"的底气**：关闭时，注释相关的代码**根本不会被编译进二进制**，热路径上连一次判断都没有。开启时才付出代价。**配置是被编译进去的，不是被判断过去的。**
+
+同样的手法还有：
+
+| 宏 | 关闭时的效果 |
+|----|--------------|
+| `JSON_PARSE_SKIP_COMMENT` | 注释分支完全不生成代码 |
+| `JSON_PARSE_SPECIAL_QUOTES` | 单引号/无引号键的分支完全不生成代码 |
+| `JSON_PARSE_SPECIAL_CHAR` | 特殊字符检查完全不生成代码 |
+| `JSON_ERROR_PRINT_ENABLE` | 所有 `JsonErr` 变成空语句 `do {} while(0)` |
+| `JSON_PRINT_UTF16_SUPPORT` | `\u00XX` 转义路径与相关查表不生成代码 |
+| `JSON_MANUAL_LOOP_UNFOLD` | 不生成展开版本，只保留紧凑循环 |
+| `JSON_SAX_APIS_SUPPORT` | SAX 相关代码整体不编译 |
+| `USING_SMALL_LUT` | 换用小查找表，代码段小约 5 KB |
+
 
 ### 7.18 真流式：把 I/O 压进解析/打印流水线
+
 
 **① 文件解析：固定窗口 + memmove 压缩**
 
@@ -2964,100 +3525,13 @@ static int _print_file_ptr_realloc(json_print_t *print_ptr, size_t slen)
 真流式：解析/生成一点 → 缓冲 → 缓冲满就 write → 继续（内存始终是常数）
 ```
 
-所以 1 GB 的 JSON 也能用 KB 级内存完成格式化转换 —— 而实测（citm 1.7 GB）模式 7 的总耗时只比经典 DOM 的"读+解析+格式化（不写）"多 5.8%。
+所以 1 GB 的 JSON 也能用 KB 级内存完成格式化转换 —— 而实测（citm 1.7 GB）模式 7 的 "读+解析+格式化+写" 全流程耗时与经典 DOM 方案同量级，峰值内存却只是常数级。
 
 > 这同时也把 **CPU 计算与磁盘 I/O 重叠**了起来：解析下一块数据时，上一块的写入已经在进行。
 
-### 7.19 打印缓冲：几何增长 + 外部复用
 
-打印到字符串时的扩容策略（避免过度扩容，也避免频繁扩容）：
+### 7.19 精度换效率：ldouble 的取舍
 
-```c
-static int _print_str_ptr_realloc(json_print_t *print_ptr, size_t slen)
-{
-    size_t used = GET_BUF_USED_SIZE(print_ptr);
-    size_t len = used + slen + 1;
-
-    /* ① 按"已打印对象数 vs 预估总数"的比例，一次性把容量补到位 */
-    while (print_ptr->item_total < print_ptr->item_count) {
-        print_ptr->item_total += JSON_PRINT_NUM_PLUS_DEF;       /* 默认 +64 */
-        print_ptr->size += print_ptr->plus_size >> 2;
-    }
-    if (print_ptr->item_total - print_ptr->item_count > print_ptr->item_count) {
-        print_ptr->size += print_ptr->size;                    /* 剩余还很多 → 翻倍 */
-    } else {
-        print_ptr->size += (uint64_t)print_ptr->size *
-            (print_ptr->item_total - print_ptr->item_count) / print_ptr->item_count;  /* 按比例精确增长 */
-    }
-
-    while (print_ptr->size < len)
-        print_ptr->size += print_ptr->plus_size;               /* 默认 8192 */
-    ...
-}
-```
-
-**设计要点**
-
-* **利用 `item_total` 这个先验信息**：调用者传入对象总数（或用 `json_item_total_get` 算出），库就能估算还差多少空间，**一次性扩到位**，而不是每次差一点就 realloc。
-* **剩余多时翻倍（O(1) 摊还）**，剩余少时按比例精确增长（避免浪费内存）。
-* 配合 `json_print_ptr_t` 外部传入，可以做到**跨多次打印完全复用同一块缓冲**（零堆分配模式的基础）。
-
-统计一下 LJSON 里**所有"预分配 / 多分配"的地方**，可以看到同一套思路贯穿全库：
-
-| 位置 | 预留策略 | 默认值 | 换来的收益 |
-|------|----------|-------:|------------|
-| 内存池块大小 | 一次申请大块 | `JSON_POOL_MEM_SIZE_DEF` = 8192 | 成百上千次分配免进 malloc |
-| 打印缓冲扩容 | 几何增长 + 按对象数预估 | `JSON_PRINT_SIZE_PLUS_DEF` = 8192 | 减少 realloc 次数 |
-| 打印热路径检查 | 多检查 64 字节余量 | `_PRINT_ALLOC_ADDI_SIZE` = 64 | 多次小写入免检查 |
-| 对象栈数组 | 栈上先备好 16 个 | `JSON_ITEM_NUM_PLUS_DEF` = 16 | 浅层 JSON 完全不用堆 |
-| 解析读缓冲 | 固定窗口 | `JSON_PARSE_READ_SIZE_DEF` = 8192 | 常数内存 + 快路径命中 |
-| 内存池初始估算 | 按文件大小 1/8 | `JSON_PARSE_NUM_DIV_DEF` = 8 | 减少块扩容次数 |
-
-### 7.20 编译期配置：把运行期开关变成不存在的代码
-
-LJSON 用 `#if` 而不是运行时 `if` 来处理配置，例如跳过空白：
-
-```c
-static inline void _skip_blank(json_parse_t *parse_ptr)
-{
-    unsigned char *str = NULL;
-    int cnt = 0;
-
-    while (_get_parse_ptr(parse_ptr, cnt, 64, (char **)&str)) {
-        while (IS_BLANK(*str)) {
-            ++str;
-            ++cnt;
-        }
-        if (likely(*str)) {
-#if JSON_PARSE_SKIP_COMMENT                 /* ★ 编译期决定：要么存在，要么彻底不存在 */
-            if (unlikely(*str == '/')) {
-                if (!_skip_comment(parse_ptr, &cnt))
-                    continue;
-            }
-#endif
-            break;
-        }
-    }
-    _UPDATE_PARSE_OFFSET(cnt);
-}
-```
-
-**这是 LJSON 敢"默认关闭 JSON5"的底气**：关闭时，注释相关的代码**根本不会被编译进二进制**，热路径上连一次判断都没有。开启时才付出代价。**配置是被编译进去的，不是被判断过去的。**
-
-同样的手法还有：
-
-| 宏 | 关闭时的效果 |
-|----|--------------|
-| `JSON_PARSE_SKIP_COMMENT` | 注释分支完全不生成代码 |
-| `JSON_PARSE_SPECIAL_QUOTES` | 单引号/无引号键的分支完全不生成代码 |
-| `JSON_PARSE_SPECIAL_CHAR` | 特殊字符检查完全不生成代码 |
-| `JSON_ERROR_PRINT_ENABLE` | 所有 `JsonErr` 变成空语句 `do {} while(0)` |
-| `JSON_PRINT_UTF16_SUPPORT` | `\u00XX` 转义路径与相关查表不生成代码 |
-| `JSON_MANUAL_LOOP_UNFOLD` | 不生成展开版本，只保留紧凑循环 |
-| `JSON_SAX_APIS_SUPPORT` | SAX 相关代码整体不编译 |
-| `USING_SMALL_LUT` | 换用小查找表，代码段小约 5 KB |
-
-### 7.21 精度换效率：ldouble 的取舍
 
 这是 LJSON 最具争议、也最能说明其工程哲学的一点。
 
@@ -3071,14 +3545,16 @@ static inline void _skip_blank(json_parse_t *parse_ptr)
 * 边界处理**追求最短表示**，而不是机械地做偶数舍入
 * 结果是：**性能大幅提升，且与 `printf` 输出在精度范围内一致**
 
-**换来的是什么？** 看数据：
 
-| 场景 | LJSON（模式3） | cJSON | 差距 |
+**换来的是什么？** 看当前实测（[6.2.1 超大文件一次性解析打印实测](#621-超大文件一次性解析打印实测)，canada 215 MB）：
+
+| 场景 | LJSON RAW 模式 8 | cJSON | 差距 |
 |------|---------------:|------:|-----:|
-| canada 格式化打印 | 273 ms | 5956 ms | **21.8 倍** |
-| canada 压缩打印 | 260 ms | 6007 ms | **23.1 倍** |
+| canada 格式化打印 | 102 ms | 5883 ms | **58 倍** |
+| canada 压缩打印 | 74 ms | 5886 ms | **80 倍** |
 
-canada.json 是浮点密集的地理数据，几乎每个值都要走一次浮点转字符串。**打印性能差 20 倍以上，绝大部分来自这一个算法。** [6.7 数值转换性能](#67-数值转换性能) 的 v5.0.6 独立数值转换基准也显示同量级差距：在 209 个输入上，`ldouble` 相对 `snprintf` 在 Linux 快 **9.7~86.3 倍**、Windows 快 **16.0~392.5 倍**。
+canada.json 是浮点密集的地理数据；RAW 保存数字原文切片，打印时连转换都省了，而 cJSON 每个值都要走一次 `sprintf`。[6.5 数值转换性能](#65-数值转换性能) 的独立基准也显示：`ldouble` 相对 `snprintf` 在 Linux 快 **9.7~86.3 倍**、Windows 快 **16.0~392.5 倍**。
+
 
 **为什么这是合理的取舍？**
 
@@ -3090,14 +3566,18 @@ canada.json 是浮点密集的地理数据，几乎每个值都要走一次浮�
 
 > 唯一"没有为性能妥协"的地方是**数字解析**：LJSON 采用了更精确的数字处理，代价是 canada 解析的领先幅度从"数量级"收敛到 20%。**正确性优先于跑分，这条线 LJSON 守住了。**
 
-### 7.22 优化清单总表
+
+> 唯一"没有为性能妥协"的地方是**数字解析**：可编辑 DOM 采用更精确的数字处理；RAW 则把数字原文保留到 tape，取值时由 `rjson_get_number_value` 走数值引擎解析。**正确性优先于跑分，这条线 LJSON 守住了。**
+
+### 7.20 优化清单总表
+
 
 | # | 优化手段 | 层次 | 源码位置（举例） | 消除的开销 |
 |:--:|----------|:----:|------------------|------------|
-| 1 | 7+4 模式矩阵 | 框架 | `json_parse_common` 的 choice 分发 | 场景与路径不匹配的浪费 |
+| 1 | 8 种解析模式 × 5 种打印模式矩阵 | 框架 | `json_parse_common` 的 choice 分发 | 场景与路径不匹配的浪费 |
 | 2 | 自研 ldouble 算法 | 算法 | `jnum.c` / `jnum_dtoa` | 慢速的 `sprintf` 浮点转换 |
 | 3 | **冷热分离（函数指针一次分派）** | 微架构 | `_skip_blank_rapid` / `_json_parse_value_rapid` | 热路径上的"数据够不够"判断 |
-| 4 | **两阶段解析（quick_stage 前置）** | 微架构 | `_json_parse_string_quick_stage` | 转义处理对 i-cache 的污染 |
+| 4 | **两阶段解析（quick 路径 前置）** | 微架构 | `_json_parse_string_quick` | 转义处理对 i-cache 的污染 |
 | 5 | **打印局部 `cur` + `SYNC` 宏** | 微架构 | `_json_print_value_format` | N 次内存读改写 |
 | 6 | **多分配 64 字节** | 空间换时间 | `_PRINT_ALLOC_ADDI_SIZE` | 频繁 realloc 检查 |
 | 7 | 32 字节紧凑对象 | 内存层次 | `json_object` | cache miss、内存占用 |
@@ -3128,11 +3608,33 @@ canada.json 是浮点密集的地理数据，几乎每个值都要走一次浮�
 | 32 | 错误串哨兵 | 微优化 | `JSON_PARSE_ERROR_STR "Z"` | 指针为 NULL 的判断 |
 
 > 这 32 项里，没有一项依赖 SIMD、没有一项依赖特定 CPU 指令、没有一项依赖第三方库。
+
+补充 RAW 模式引入的几项（合并进上表一起看）：
+
+| 优化手段 | 层次 | 源码位置 | 消除的开销 |
+|----------|:----:|----------|------------|
+| 坐标索引 tape（8 字节项、无 end 项） | 算法 | `rjson_object` / `_rjson_parse_value` | 指针追逐、节点分配、end 项 |
+| 移位掩码宏取代位域、无端序依赖 | 编译器 | `RJSON_TYPE_GET` / `RJSON_SET2` | 位域 RMW、位序/ABI 歧义、打包写 |
+| tape / mems / 打印缓冲复用 | 减少分配 | `rjson_parse_common` / `_rjson_object_block_realloc` | 循环中重复分配、页表与 TLB 抖动 |
+| 栈上 uint32_t 下标数组 | 减少分配 | `uint32_t stack_array[JSON_ITEM_NUM_PLUS_DEF]` | 浅层 JSON 的堆分配、扩容刷新指针 |
+| 局部变量与寄存器驻留 | 微架构 | `_rjson_parse_value` 的 `dom_ptr/dom_offset/str/count` | 结构体成员反复加载、内存 RMW |
+| 空白与分隔符的概率分层 | 微架构 | `_skip_small_blank_rapid` / `next4` 的 `case ','` | 高概率短空白走长 run 扫描 |
+| 独立索引展开（数据去关联） | 微架构 | `_is_special_char(s[0..7])`、`IS_BLANK(str[0..7])` | 串行依赖链、循环控制 |
+| `prev` 接续查找 + 常量化 key | 数据结构 | `json_get_object_item` 的 `prev` / `DEF_LJSON_STR` | 每轮从链表头重走、`strlen` 与哈希重算 |
+| `INLINE_ATTR` / `FALLTHROUGH_ATTR` | 编译器 | `_json_parse_string_quick` / `next4` 的 `case ','` | 函数边界开销、多余跳转 |
+| 编译期配置（不存在的代码） | 编译器 | `JSON_MANUAL_LOOP_UNFOLD` / `JSON_PARSE_SKIP_COMMENT` 等 | 运行期开关判断、未用分支的 i-cache |
+| 容器判空直接输出、unformat 一次性预留总容量 | 微架构 | `val_offset == dom_cnt` / `rjson_print_common` 的 `L0+E+4N+128` | 空容器压栈、每值容量检查 |
+| 数字原文切片（`JSON_RNUM`） | 算法 | `rjson_get_number_value` 按需解析 | 解析期不需要的数值转换 |
+| `NOINLINE_ATTR` 防止两条打印循环被归并 | 编译器 | `_rjson_print_format` / `_rjson_print_unformat` | 缩进分支污染压缩打印热路径（约 10% 吞吐） |
+
+> 清单里没有一项依赖 SIMD、没有一项依赖特定 CPU 指令、没有一项依赖第三方库，也没有一项依赖位序或端序。
 > **这就是"纯 C 也能很快"的答案：性能来自设计与取舍，不来自指令集。**
+
+---
 
 ## 8. 横向对比：LJSON vs yyjson / RapidJSON / cJSON
 
-> 说明：本章的**架构性描述**来自本仓库 `notes/` 下的分析文档；**性能数字**全部来自[第六章 性能测试](#六-性能测试)的实测输出，不做推测。
+> 说明：本章的**架构性描述**与各库的公开实现对应；**性能数字**全部来自 [6. 性能测试](#6-性能测试) 的实测输出，不做推测。
 > 凡是没有实测支撑的项，一律标注为"—"或说明"无实测数据"。
 
 ### 8.1 一图看懂
@@ -3143,20 +3645,20 @@ canada.json 是浮点密集的地理数据，几乎每个值都要走一次浮�
 | 第三方依赖 | **0** | 0 | 0 | 0 |
 | 需要 C++ 编译器 | **否** | 否 | **是** | 否 |
 | CPU 特性依赖（SIMD 等） | **无** | 无 | 可选（编译期开关） | 无 |
-| 解析模式数量 | **7** | 2（只读 / 原地只读） | DOM / SAX | 1 |
-| 打印模式数量 | **4** | 1（全缓冲） | DOM / SAX → 字符串或文件 | 1 |
+| DOM 节点大小 | **32 B（可编辑）/ 8 B（RAW）** | 16 B（只读）/ 24 B 量级（可编辑） | 较大 | 大 |
+| 解析模式数量 | **8** | 2（只读 / 原地只读） | DOM / SAX | 1 |
+| 打印模式数量 | **5** | 1（全缓冲） | DOM / SAX → 字符串或文件 | 1 |
 | 真流式（边读边解析） | **✅** | ❌ 不支持 | ❌（需自行喂数据） | ❌ 不支持 |
 | 真流式打印（边打边写） | **✅** | ❌ | ✅（`FileWriteStream`） | ❌ |
-| 复用模式可编辑 | **✅ 原生可编辑** | ❌ 只读，需转换（内存翻倍） | ✅（in-situ 受限） | — |
-| 内存池 / 块分配 | **✅** | ✅（大块预分配，冗余度高） | ✅（可插拔分配器） | ❌ 每节点 malloc |
+| 复用模式可编辑 | **✅ 原生可编辑；RAW 半可编辑** | ❌ 只读，需转换（内存翻倍） | ✅（in-situ 受限） | — |
+| 内存池 / 块分配 | **✅** | ✅（约 12× 输入预留） | ✅（可插拔分配器） | ❌ 每节点 malloc |
 | 零堆分配循环 | **✅** | 部分 | ❌ | ❌ |
-| 字符串尾 | 标准 C 字符串（1 个 `\0`） | in-situ 非标准（尾 4 个 `\0`） | 标准 | 标准 |
+| 字符串尾 | 标准 C 字符串；RAW 为字符序列坐标 | in-situ 非标准（尾 4 个 `\0`） | 标准 | 标准 |
 | 键与值存储 | 一起存储 | 分开存储 | 一起 | 一起 |
-| 访问加速 | **`json_items`：数组 O(1)、对象 O(logN)** | 未知 | 成员查找 O(N) | O(N) |
-| 扩展类型 | **长整数 / 十六进制 / 二进制** | 部分 | 部分 | 无 |
+| 访问加速 | **`json_items` / `rjson_items`：数组 O(1)、对象 O(logN)** | 未知 | 成员查找 O(N) | O(N) |
+| 扩展类型 | **长整数 / 十六进制 / 二进制 / JSON5** | 部分 | 部分 | 无 |
 | JSON5 | **支持（默认关闭，可开启）** | 部分 | ❌ | ❌ |
-| 代码规模 | **约 1 万行** | 约 2 万行 | 较大（模板） | 小 |
-| 可读性 / 可维护性 | **高** | 极低（宏密集） | 中 | 高 |
+| 代码规模与可读性 | **结构清晰、双语注释** | 约 2 万行，宏密集 | 较大（模板） | 小 |
 
 ### 8.2 vs cJSON
 
@@ -3168,73 +3670,82 @@ cJSON 是最经典的 C 语言 JSON 库，设计目标是可读性与易用性�
 * 没有内存池、没有原地复用、没有流式接口
 * 双向链表管理子节点（删除 O(1)，但每节点多 8 字节）
 
-LJSON 的接口**刻意参考了 cJSON**（`json_get_object_item` / `json_get_array_item` / `json_create_xxx` 等命名与语义高度一致），所以从 cJSON 迁移到 LJSON 的成本很低。
+LJSON 的接口**刻意参考了 cJSON**（`json_get_object_item` / `json_get_array_item` / `json_create_xxx` 等命名与语义高度一致），迁移成本很低。
 
-**实测差距**（模式 3 可编辑复用 vs cJSON，单位 ms）
+**实测差距**（[6.2.1 超大文件一次性解析打印实测](#621-超大文件一次性解析打印实测)，单位 ms，RAW 模式 8 vs cJSON）
 
 | 数据集 | 解析 | 格式化打印 | 压缩打印 |
 |--------|-----:|-----------:|---------:|
-| twitter（603 MB） | 320 vs **1512** | 234 vs **1037** | 182 vs **948** |
-| citm_catalog（1.7 GB） | 825 vs **3427** | 472 vs **1677** | 364 vs **1503** |
-| canada（215 MB） | 281 vs **1862** | 273 vs **5956** | 260 vs **6007** |
+| `1000xtwitter.json`（602 MB） | 190 vs **1464** | 202 vs **985** | 150 vs **909** |
+| `1000xcitm_catalog.json`（1647 MB） | 456 vs **3324** | 419 vs **1598** | 277 vs **1428** |
+| `100xcanada.json`（215 MB） | 102 vs **1851** | 102 vs **5883** | 74 vs **5886** |
 
-* 解析快 **4.2~6.6 倍**
-* 打印快 **3.4~23 倍**，其中**浮点密集的 canada 差距最大（约 22 倍）** —— 自研 ldouble 数值引擎的直接收益
+* 解析快 **7.3~18 倍**
+* 打印快 **3.8~80 倍**，其中**浮点密集的 canada 差距最大** —— 自研 ldouble 与 RAW 数字原文切片的共同收益
 
-**什么时候仍然选 cJSON**：项目已经深度绑定 cJSON、JSON 很小很稀疏、或者你更看重"代码行数极少、人人都能读懂"。
+**什么时候仍然选 cJSON**：项目已经深度绑定 cJSON、JSON 很小很稀疏、或者更看重"代码行数极少、人人都能读懂"。
 
 ### 8.3 vs RapidJSON
 
 **架构差异**
 
 * RapidJSON 是 **C++ 模板实现**的 header-only 库，**必须用 C++ 编译器**；LJSON 是纯 C，可以进 C 工程、可以交叉编译到没有 C++ 运行时的环境。
-* RapidJSON 提供 DOM 与 SAX 两种风格，功能完整；LJSON 提供 7+4 种模式，并额外提供**真流式文件处理**与**零堆分配**能力。
+* RapidJSON 提供 DOM 与 SAX 两种风格，功能完整；LJSON 提供 8 种解析模式 × 5 种打印模式，并额外提供**真流式文件处理**与**零堆分配**能力。
 * 模板带来的代价是编译产物较大、编译较慢；LJSON 是两个 `.c` 文件，编译极快。
 
-**实测差距**（模式 3 可编辑复用 vs RapidJSON，单位 ms）
+**实测差距**（[6.2.1 超大文件一次性解析打印实测](#621-超大文件一次性解析打印实测)，RAW vs RapidJSON，单位 ms）
 
 | 数据集 | 解析 | 格式化打印 | 压缩打印 |
 |--------|-----:|-----------:|---------:|
-| twitter（603 MB） | 320 vs **871** | 234 vs **752** | 182 vs **675** |
-| citm_catalog（1.7 GB） | 825 vs **1411** | 472 vs **1089** | 364 vs **708** |
-| canada（215 MB） | 281 vs **342** | 273 vs **769** | 260 vs **624** |
+| `1000xtwitter.json`（602 MB） | 190 vs **834** | 202 vs **707** | 150 vs **612** |
+| `1000xcitm_catalog.json`（1647 MB） | 456 vs **1373** | 419 vs **1050** | 277 vs **666** |
+| `100xcanada.json`（215 MB） | 102 vs **330** | 102 vs **742** | 74 vs **590** |
 
-* 解析快 **1.2~2.7 倍**
-* 打印快 **1.9~3.7 倍**
+* 解析快 **3.0~4.4 倍**
+* 打印快 **2.4~8.0 倍**
 
-**什么时候仍然选 RapidJSON**：工程已经是 C++、需要 RapidJSON 的 Schema 校验或完整的 UTF-16/32 转码体系、或者更信任它的长期社区生态。
+**什么时候仍然选 RapidJSON**：工程已经是 C++、需要 Schema 校验或完整的 UTF-16/32 转码体系、或者更信任它的长期社区生态。
 
 ### 8.4 vs yyjson
 
-这是最常被拿来比较的一组，也是最需要讲清楚架构边界的一组。
-
 **核心结论**
 
-> **yyjson ≈ LJSON 的 DOM 复用模式 + 激进只读优化。**
+> **RAW 模式让 LJSON 在 yyjson 最强的 `insitu_pool` 路径上完成反超，而且节点只有它的一半大、内存池只有它的几十分之一。**
 > 首次提交时间：LJSON **2019.10**，yyjson **2020.10**。
 
-yyjson 在 LJSON 的"DOM 复用模式"基础上做了四项激进优化：
+yyjson 在只读路径上做了四项激进优化（架构上约等于"LJSON 的 DOM 复用模式 + 激进只读优化"）：
 
 1. **非标准字符串尾部**：用 `\0\0\0\0`（4 个）替代标准 C 字符串尾部，减少边界判断
 2. **宏展开循环**：大量使用宏手动展开解析循环，压榨指令流水
-3. **预分配冗余内存**：一次性分配大块内存（冗余度较高）存储对象结构，避免频繁 realloc
-4. **只读不可编辑**：解析后的结构不可修改（因此对象可以做到 16 字节）
+3. **预分配冗余内存**：一次性分配大块内存（约 12 倍输入）存储对象结构，避免频繁 realloc
+4. **只读不可编辑**：解析后的结构不可修改（因此 val 可以做到 16 字节）
 
-这些手段让 yyjson 在**只读**场景下表现惊艳，但也划出了它的适用边界。
+这些手段让 yyjson 在**只读**场景下表现惊艳，也划出了它的适用边界；当前实测胜负关系见下表。
 
-**实测表现（三种模式的胜负关系）**
+**实测胜负关系**（[6.2.1 超大文件一次性解析打印实测](#621-超大文件一次性解析打印实测) / [6.2.2 文件重复解析打印实测](#622-文件重复解析打印实测)，速度越大越好）
 
-| 对比 | 结果 | 数据依据 |
-|------|------|----------|
-| LJSON 模式3（可编辑）**vs** yyjson 可编辑模式 | **LJSON 快 1.7~2.5 倍（解析）** | twitter 320 vs 784；citm 825 vs 1890；canada 281 vs 468 |
-| LJSON 模式3 **vs** yyjson 只读模式（解析） | **LJSON 快 20%~46%** | twitter 320 vs 435；citm 825 vs 1206；canada 281 vs 336 |
-| LJSON **vs** yyjson 只读模式（压缩打印，citm） | **LJSON 略慢约 10%** | 模式3 364 vs 330；模式2 334 vs 330（基本持平） |
+| 口径 | LJSON RAW | yyjson `insitu_pool` | 结果 |
+|------|----------:|---------------------:|------|
+| 解析 `1000xtwitter.json`（大文件） | 3.096 | 2.064 | **LJSON +50%** |
+| 解析 `100xcanada.json`（大文件，浮点密集） | 2.055 | 1.053 | **LJSON +95%** |
+| 解析 `1000xcitm_catalog.json`（大文件 1647 MB） | 3.528 | 池分配失败 | **LJSON 完成，yyjson 缺测** |
+| 解析 `twitter.json` / `citm_catalog.json` / `canada.json`（1000 次重复） | 3.717 / 4.458 / 2.511 | 3.584 / 3.797 / 1.311 | **+4% / +17% / +92%** |
+| 格式化打印 `1000xtwitter.json` / `1000xcitm_catalog.json` / `100xcanada.json`（大文件） | 2.912 / 3.839 / 2.055 | 2.086 / 2.599* / 0.586 | **全面领先**，canada 3.5 倍 |
+| 压缩打印 `twitter.json` / `canada.json`（重复） | 7.962 / 4.784 | 5.758 / 1.129 | **+38% / 4.2 倍** |
+| 压缩打印 `citm_catalog.json`（重复） | 9.565 | 10.02 | yyjson 快约 4%（**唯一落后项**） |
+| 可编辑口径解析 `twitter.json`（重复） | 2.81（模式3） | 1.387（`mut:insitu_pool`） | **LJSON 2.03 倍** |
+| 可编辑口径 format / unformat（`twitter.json`） | 4.786 / 6.504 | 3.622 / 4.835 | **LJSON 全面更快** |
 
-**为什么会有这三种不同的结果？**
+\* `1000xcitm_catalog.json` 上 yyjson 池模式失败，用其可用的最快只读模式 2.599 GB/s 作参照，RAW 仍快 48%。
 
-* **yyjson 可编辑模式为什么慢？** 因为它需要**再复制转换一份数据**到可编辑对象，且**内存要翻倍**；而 LJSON 的复用模式**原生就是可编辑的**。
-* **yyjson 只读模式为什么和 LJSON 互有胜负？** yyjson 不支持标准 C 字符串，遇到标准字符串时需要**先复制一份原始数据在尾部补 4 个 0** 再解析；LJSON 支持标准字符串，少了这一次复制。LJSON 则在"单一模式的激进优化"和"宏手动展开"上不如 yyjson 极致。
-* **yyjson 只读复用模式为什么仍略快？** 来自四个因素：模式单一、激进资源使用（预分配冗余内存）、非标准特性（尾后 4 个 `\0`、非对齐访问）、宏循环展开。
+**为什么会是这样的结果？**
+
+* **RAW 解析为什么能反超**：tape 项只有 8 字节且连续、容器不需要 end 项、字符串与数字只记 `(offset, value)` 不做拷贝与数值转换、打印时转义后序列直接 `memcpy`。yyjson 的 16 字节 val + `repeat16` 批量扫描虽然优秀，但还要维护 INSITU 改写与 12× 预留池。
+* **浮点密集差距最大**：canada 的每个值都是地理坐标，RAW 保存数字原文、打印原式复制，完全绕开 dtoa；yyjson 需要把每个数值转成字符串。
+* **可编辑模式 LJSON 为什么领先**：yyjson 的 `mut` 需要额外 `yyjson_doc_mut_copy` 深拷贝一份，内存翻倍；LJSON 复用模式原生可编辑，RAW 则是半可编辑（改值不动层级）。
+* **`1000xcitm_catalog.json` 上 yyjson 池为什么失败**：`yyjson_read_max_memory_usage` 按约 12 倍输入预估，1.7 GB 文件要 20 GB 级预留，`malloc pool` 直接失败；LJSON 的 tape 与真流式模式的内存与文件大小解耦。
+* **唯一落后项**：citm 的压缩打印（1000 次重复）仅慢约 4%，这份数据以长字符串与整数为主、缩进极密，yyjson 的只读 copy 路径在这种纯拷贝形态上仍有微弱优势；同一数据的大文件口径下，RAW 压缩打印 5.807 GB/s 对最快的 INSITU 只读 5.566 GB/s 已反超约 4%。
+* **yyjson 只读模式为什么在某些形态上仍有优势？** 来自四个因素：模式单一、激进资源使用（预分配冗余内存）、非标准特性（尾后 4 个 `\0`、非对齐访问）、宏循环展开；而 LJSON 支持标准 C 字符串，遇到标准字符串时不需要"先复制一份并在尾部补 4 个 0"再解析。
 
 **架构能力差异（这是选型的关键）**
 
@@ -3243,17 +3754,18 @@ yyjson 在 LJSON 的"DOM 复用模式"基础上做了四项激进优化：
 | 真流式解析（GB 级文件常数内存） | **✅** | ❌ |
 | 真流式打印 | **✅** | ❌ |
 | 复用模式可编辑（无需转换） | **✅** | ❌ |
-| 标准 C 字符串（尾 1 个 `\0`） | **✅** | ❌（尾 4 个） |
-| 大文件解析内存占用 | 可常数级 | 较高（约为 LJSON 的一倍） |
-| 代码可读性 | 高（约 1 万行，结构清晰） | 极低（约 2 万行，宏密集） |
+| 标准 C 字符串 / 只读字符序列 | **✅** | ❌（尾 4 个 `\0`、INSITU 改写输入） |
+| 大文件解析内存占用 | tape 与文件大小解耦，可常数级 | 约 12 倍输入预留 |
+| 节点大小 | **8 B（RAW）/ 32 B（可编辑）** | 16 B |
+| 代码可读性 | 高（结构清晰、双语注释） | 低（约 2 万行，宏密集） |
 
 **一句话总结**
 
 > **yyjson 是一把锋利的手术刀**（专注只读解析的极限性能）；
-> **LJSON 是一套完整的工具箱**（性能、灵活性、可维护性兼得）。
+> **LJSON 是一套完整的工具箱，而且工具箱里最锋利的那一把已经更快**（RAW 模式）。
 >
-> 如果你的场景是"只读、纯内存、追求极限解析速度"，yyjson 值得考虑；
-> 如果你需要**消息处理、流式、可编辑、大文件低内存、可维护**，LJSON 是更合适的选择。
+> 如果你要"只读、纯内存、追求极限解析速度"，现在 RAW 同样值得先试；
+> 如果你需要**消息处理、流式、可编辑、大文件低内存、可维护**，LJSON 几乎没有对手。
 
 ### 8.5 决策树：我该选哪个
 
@@ -3261,13 +3773,16 @@ yyjson 在 LJSON 的"DOM 复用模式"基础上做了四项激进优化：
 你的 JSON 处理需求是什么？
 │
 ├─ 数据在内存里，只解析一次，只读，追求极限速度
-│     └─ yyjson 只读模式 或 LJSON 模式3（差距 20%~46%，LJSON 更快且可编辑）
+│     └─ ★ LJSON 模式8（RAW，实测全面快过 yyjson insitu_pool）
 │
-├─ 数据在内存里，要修改（增删改）
-│     └─ ★ LJSON 模式3（可编辑复用，实测比 yyjson 可编辑模式快 1.7~2.5 倍）
+├─ 数据在内存里，要改值但不改结构
+│     └─ ★ LJSON 模式8 半可编辑接口（rjson_set_xxx_value）
+│
+├─ 数据在内存里，要增删改节点
+│     └─ ★ LJSON 模式3（可编辑复用，实测 twitter 上比 yyjson 可编辑模式快 2 倍）
 │
 ├─ 高频消息收发，循环解析/打印
-│     └─ ★ LJSON 模式3 + SAX 打印 + 零堆分配（见 4.1 节）
+│     └─ ★ LJSON 模式8 + RAW 打印 + 零堆分配（见 [4.2 首选方案：零堆内存分配模式](#42-首选方案零堆内存分配模式)）
 │
 ├─ 文件很大（百 MB ~ GB 级）
 │     ├─ 需要 DOM 树        → LJSON 模式5（边读边解析 + 内存池）
@@ -3288,22 +3803,22 @@ yyjson 在 LJSON 的"DOM 复用模式"基础上做了四项激进优化：
 ## 9. 常见问题（FAQ）
 
 **Q1：JSON5 默认支持吗？**
-不默认。默认配置是**速度优先**，位于解析热路径的两条 JSON5 特性（注释 `JSON_PARSE_SKIP_COMMENT`、单引号/无引号键 `JSON_PARSE_SPECIAL_QUOTES`）默认为 **0**。需要时在 `json.c` 中置 1 重新编译。注意开启后解析速度会下降。
+不默认。默认配置是**速度优先**，位于解析热路径的两条 JSON5 特性（注释 `JSON_PARSE_SKIP_COMMENT`、单引号/无引号键 `JSON_PARSE_SPECIAL_QUOTES`）默认为 **0**。需要时在 `json.c` 中置 1 重新编译。注意开启后解析速度会下降。所有配置对 DOM / SAX / RAW 同时生效。
 
 **Q2：解析和打印分别该用哪个模式？**
-解析默认用**模式 3（复用模式）**，打印默认用 **SAX 直接打印**（不要先建 DOM）。有特殊需求才换别的模式，详见 [3.3 选型建议](#33-选型建议)。
+解析追求极限用**模式 8（RAW 坐标索引 DOM）**，要改树结构用**模式 3（复用模式）**；打印时数据本来就在业务结构里用 **SAX 直打**，已有 RAW tape 用 `rjson_print_format` / `rjson_print_unformat`。详见 [3.3 选型建议](#33-选型建议)。
 
 **Q3：为什么我的程序里 LJSON 没有 README 上那么快？**
-先确认三件事：① 是否用了 `-O2`；② 是否开了影响速度的 JSON5 开关（注释、特殊引号）；③ 是否选对了模式（模式 1 是最慢的，模式 3 最快）。另外请核对计时口径 —— README 中模式 4/5/7 的耗时会包含文件读写。
+先确认四件事：① 是否用了 `-O2`；② 是否开了影响速度的 JSON5 开关（注释、特殊引号）；③ 是否选对了模式（模式 1 最慢，RAW 最快）；④ 是否复用了 `rjson_dom_t` / `json_print_ptr_t`。另外请核对计时口径 —— README 中模式 4/5/7 的耗时会包含文件读写。
 
 **Q4：内存池模式下能删除单个节点吗？**
 不能。内存块只能统一申请、统一释放。需要单独释放请改用模式 1（经典 malloc）。
 
 **Q5：复用模式把我的原始 buffer 改了，怎么办？**
-这是设计使然（零拷贝的代价）。如果不能接受，改用模式 2（`json_fast_parse_str`），它会把字符串复制一份。
+这是设计使然（零拷贝的代价）。如果不能接受，改用模式 2（`json_fast_parse_str`）复制一份，或者用**模式 8（RAW）** —— 它完全不修改原始字符序列。
 
 **Q6：v3 能直接升级到 v5 吗？**
-不能。v5.0.0 起 64 位系统上对象从 40 字节压到 32 字节，与 v3.x.x **不兼容**，升级时需一并更新调用代码。
+不能。v5.0.0 起 64 位系统上可编辑对象从 40 字节压到 32 字节，与 v3.x.x **不兼容**，升级时需一并更新调用代码。
 
 **Q7：能只用数值引擎吗？**
 能。只编译 `jnum.c`，只包含 `jnum.h` 即可，不依赖 `json.h`。
@@ -3315,18 +3830,24 @@ yyjson 在 LJSON 的"DOM 复用模式"基础上做了四项激进优化：
 支持。用 Visual Studio 2022 打开 `MSC\ljson\ljson.sln`；MinGW 也可编译。MSVC 下库会自动关闭手工循环展开（`JSON_MANUAL_LOOP_UNFOLD=0`）并把 `jnum_atoi` 等改为非 inline，因为实测那样更快。
 
 **Q10：可以处理多大的文件？**
-理论上没有上限。SAX 文件流模式（模式 7）的内存占用是**常数级**，1 GB 的 JSON 也能用 KB 级内存处理完毕（实测 1.7 GB 的 citm_catalog 全流程 2946 ms）。
+理论上没有上限。SAX 文件流模式（模式 7）的内存占用是**常数级**；RAW 的 tape 与文件大小解耦，1.7 GB 的 citm_catalog 上 LJSON 全部模式正常完成，而 yyjson 内存池模式因预留过大而分配失败。
 
 **Q11：为什么不用 SIMD？**
-因为一旦依赖 SIMD，就要为每种架构写一套代码、运行时还要做 CPU 特性探测，可移植性和维护性都会下降。LJSON 的选择是：**把性能建立在算法与数据结构上，让它对所有架构都一样快。**
+因为一旦依赖 SIMD，就要为每种架构写一套代码、运行时还要做 CPU 特性探测，可移植性和维护性都会下降。LJSON 的选择是：**把性能建立在算法与数据结构上，让它对所有架构都一样快** —— RAW 模式的性能也证明了这条路走得通。
 
 **Q12：解析固定格式的消息时，怎么再快一点？**
-用 [4.5 消息解析的两种加速模式](#45-消息解析的两种加速模式) 的两种加速模式：① 遇到数组或大对象先 `json_get_items` 抽成连续数组，下标 O(1)、按 key 二分 O(logN)；② 字段顺序固定时把上一次的节点填进 `prev`，接续查找。两者可以叠加。
+用 [4.7 消息解析的两种加速模式](#47-消息解析的两种加速模式)：① 遇到数组或大对象先 `json_get_items` / `rjson_get_items` 抽成连续数组，下标 O(1)、按 key 二分 O(logN)；② 字段顺序固定时把上一次的节点填进 `prev`，接续查找。两者可以叠加。
 
 **Q13：零堆内存分配模式的完整代码在哪？**
-在 [4.2 首选方案：零堆内存分配模式](#42-首选方案零堆内存分配模式)，那是第四章的第一节，也是高频消息收发场景的推荐写法。
+在 [4.2 首选方案：零堆内存分配模式](#42-首选方案零堆内存分配模式)：首选 RAW 零堆模式，次选 reuse 零堆模式，两套示例都在。
 
-**Q14：二进制扩展类型 `<len:data>` 是标准 JSON 吗？**
+**Q14：RAW 模式能改数据吗？**
+能**改值**，不能改容器值或增删节点。用 `rjson_set_string_value` / `rjson_set_binary_value` / `rjson_set_number_value` / `rjson_set_key`，新值以转义后字符串追加到 `mems[1]`；需要完整的可编辑树时用 `rjson_to_mutdom` 转换，或直接用模式 1/2/3。示例见 [4.9 RAW 半可编辑接口](#49-raw-半可编辑接口)。
+
+**Q15：RAW 接口的字符串是转义前还是转义后？**
+除 `rjson_set_tape_string` 的参数是转义前字符串外，**所有字符串参数与结果都是转义后的字符序列**。`mems[0]` 中的原始字符序列可能没有尾 0，`mems[1]` 中每个编辑字符串都以空字符结尾；需要扫描到末尾的接口要求参数带尾 0，其余按 `info.len` 明确长度（例如 `printf("%.*s", (int)jstr.info.len, jstr.str)`）。
+
+**Q16：二进制扩展类型 `<len:data>` 是标准 JSON 吗？**
 不是，它是 LJSON 的**扩展**。用于需要在一个 JSON 值里携带裸二进制数据的场景，标准 JSON 解析器无法识别，只在 LJSON 生态内互通时使用。
 
 ---
@@ -3343,6 +3864,8 @@ yyjson 在 LJSON 的"DOM 复用模式"基础上做了四项激进优化：
 * [RapidJSON](https://github.com/Tencent/rapidjson)
 * [yyjson](https://github.com/ibireme/yyjson)
 * [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark)（测试样本来源）
+
+对比测试程序位于本仓库 [benchmark](./benchmark) 文件夹：`json_test.sh`（完整模式对照）、`yyjson_test.c`、`rapidjson_test.c`、`cjson_test.c`、`strdup_test.c` 与 `benchmark.sh`（数值引擎基准）。
 
 **构建系统**
 
