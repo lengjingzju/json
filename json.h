@@ -391,8 +391,12 @@ json_binary_t*  : json_create_binary_array)(values, count)
  * @return  the length of the escaped string (without the trailing '\\0')
  * @note    The safe size of dst is 6 * len + 1 when JSON_PRINT_UTF16_SUPPORT
  *          is enabled, otherwise 2 * len + 1. dst is NUL-terminated on return.
- *          `" \ \b \f \n \r \t \v` are escaped with a backslash; control
- *          characters below ' ' become \\u00XX when UTF16 support is enabled.
+ *          `" \ \b \f \n \r \t \v \0` are escaped with a backslash;
+ *          control characters below ' ' (including the NUL byte) become
+ *          \\u00XX when UTF16 support is enabled; otherwise only the NUL
+ *          byte gets the non-standard `\\0` escape and other C0 controls
+ *          are emitted as raw bytes. The output is therefore not necessarily
+ *          strict RFC 8259 JSON; enable JSON_PRINT_UTF16_SUPPORT for that.
  *          dst and src must not overlap.
  */
 /*
@@ -403,8 +407,11 @@ json_binary_t*  : json_create_binary_array)(values, count)
  * @return  转义后字符串的长度(不含尾0)
  * @note    安全dst的大小开了 JSON_PRINT_UTF16_SUPPORT 是 6 * len + 1；
  *          否则 2 * len + 1；返回时dst以空字符结尾；
- *          `" \ \b \f \n \r \t \v` 用反斜杠转义，开启UTF16支持时
- *          小于 ' ' 的控制字符转成 \\u00XX；dst与src不能重叠
+ *          `" \ \b \f \n \r \t \v \0` 用反斜杠转义，开启UTF16支持时
+ *          小于 ' ' 的控制字符（含0字符）转成 \\u00XX；否则仅0字符转成
+ *          非标准的 `\\0` 转义、其余C0控制字符原样写出；因此输出不一定是
+ *          严格RFC 8259 JSON，需要严格输出请开启 JSON_PRINT_UTF16_SUPPORT；
+ *          dst与src不能重叠
  */
 int json_str_to_escaped(char *dst, const char *src, uint32_t len);
 
@@ -417,9 +424,12 @@ int json_str_to_escaped(char *dst, const char *src, uint32_t len);
  *          (without the trailing '\\0')
  * @note    The safe size of dst is len + 1; dst is NUL-terminated on return.
  *          It handles \\b \\f \\n \\r \\t \\v \" \' \\ \/, \\uXXXX (including
- *          surrogate pairs, encoded as UTF-8) and, when
- *          JSON_PARSE_SPECIAL_CHAR is enabled, a backslash followed by a line
- *          break. dst and str must not overlap.
+ *          surrogate pairs, encoded as UTF-8), the `\\0` escape emitted by
+ *          json_str_to_escaped (when JSON_PARSE_NUL_ESCAPE is enabled), and,
+ *          when JSON_PARSE_SPECIAL_CHAR is enabled, a backslash followed by a
+ *          line break. A `\\0` restores a real NUL byte, so the result is a
+ *          length-aware byte sequence: use the returned length, not strlen.
+ *          dst and str must not overlap.
  */
 /*
  * @brief   把转义后的字符串还原成转义前的字符串
@@ -429,8 +439,10 @@ int json_str_to_escaped(char *dst, const char *src, uint32_t len);
  * @return  转义非法返回-1；成功返回还原后字符串的长度(不含尾0)
  * @note    安全dst的大小 len + 1；返回时dst以空字符结尾；
  *          支持 \\b \\f \\n \\r \\t \\v \" \' \\ \/、\\uXXXX
- *          (含代理对，编码为UTF-8)，开启 JSON_PARSE_SPECIAL_CHAR 时
- *          还支持反斜杠后换行；dst与str不能重叠
+ *          (含代理对，编码为UTF-8)，开启 JSON_PARSE_NUL_ESCAPE 时还支持
+ *          json_str_to_escaped 生成的 `\\0` 转义，开启 JSON_PARSE_SPECIAL_CHAR 时
+ *          还支持反斜杠后换行；`\\0` 会还原成真正的0字符，结果是长度感知的
+ *          字节序列，请按返回长度而非 strlen 使用；dst与str不能重叠
  */
 int json_escaped_to_str(char *dst, const char *str, uint32_t len);
 
@@ -462,13 +474,17 @@ int json_escaped_mv_str(char *str, uint32_t len);
  * @param   orig [IN] the original information of the string, can be NULL
  * @return  the information of the string
  * @note    if str contains `"  \  \b  \f  \n  \r  \t  \v`, escaped will be set
+ *          C-string contract: the scan stops at the first NUL byte. For
+ *          length-aware content, the caller must supply info.len explicitly.
  */
 /*
  * @brief   获取json_string_t的信息
  * @param   str [IN] 要处理的字符串
  * @param   orig [IN] 字符串原始信息，可以为NULL
  * @return  字符串信息
- * @note    str含有 `"  \  \b  \f  \n  \r  \t  \v` 字符时会设置escaped
+ * @note    str含有 `"  \  \b  \f  \n  \r  \t  \v` 字符时会设置escaped；
+ *          遵守C字符串契约，扫描在第一个0字符处停止；长度感知的内容请
+ *          由调用方显式填写info.len
  */
 json_strinfo_t json_string_info_get(const char *str, const json_strinfo_t *orig);
 

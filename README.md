@@ -1340,8 +1340,9 @@ make O=obj-arm CROSS_COMPILE=arm-linux-gnueabihf- && make O=obj-arm DESTDIR=./in
 
 Open `MSC\ljson\ljson.sln` with `Visual Studio 2022` and build directly.
 
-> Note: under MSVC, `JSON_MANUAL_LOOP_UNFOLD` and `JNUM_MANUAL_LOOP_UNFOLD` default to **0** (manual unrolling actually slows MSVC down),
+> Note: `JNUM_MANUAL_LOOP_UNFOLD` in `jnum.c` defaults to **0** under MSVC (manual unrolling in the numeric engine slows MSVC down),
 > and functions such as `jnum_atoi` in `jnum.h` do not use `inline` under MSVC either (inline hurts performance there). All of this is handled automatically inside the library.
+> By contrast, `JSON_MANUAL_LOOP_UNFOLD` in `json.c` now defaults to **1 on both gcc and MSVC** (recent measurements show unrolling helps on both compilers); see [7.17 Branch Prediction, Compile-Time Configuration and Loop Unrolling](#717-branch-prediction-compile-time-configuration-and-loop-unrolling).
 
 The comparison test programs are in `benchmark`:
 
@@ -1439,6 +1440,7 @@ The macros below live in **`json.c`**; the table lists the **defaults in the sou
 | `JSON_PARSE_LAST_COMMA` | 1 | Allow a trailing comma on the last element of arrays/objects | ✅ |
 | `JSON_PARSE_EMPTY_KEY` | 0 | Allow empty-string keys | ❌ |
 | `JSON_PARSE_SPECIAL_CHAR` | 1 | Allow special characters inside strings (e.g. newline) | ✅ |
+| `JSON_PARSE_NUL_ESCAPE` | 1 | Accept the `\0` escape emitted by the print side for an embedded NUL byte; set to 0 to restore the old behavior of rejecting it | ❌ |
 | `JSON_PARSE_SPECIAL_QUOTES` | **0** | Allow single-quoted strings/keys, unquoted keys | ✅ |
 | `JSON_PARSE_HEX_NUM` | 1 | Allow hex numbers (e.g. `0xFF`) | ✅ |
 | `JSON_PARSE_SPECIAL_NUM` | 1 | Allow special numbers: `+99` `.1234` `10.` `001`, etc. | ✅ |
@@ -1452,9 +1454,16 @@ Related behavior switches (also in `json.c`):
 | Macro | Default | Description |
 |----|:------:|------|
 | `JSON_DTOA_ALGORITHM` | 0 | Float-to-string algorithm (see 5.2) |
-| `JSON_MANUAL_LOOP_UNFOLD` | 1 (0 for MSVC) | Manually unroll parse/print loops |
-| `JSON_PRINT_UTF16_SUPPORT` | 0 | Convert control characters to `\u00XX` when printing |
+| `JSON_MANUAL_LOOP_UNFOLD` | 1 | Manually unroll parse/print loops (measurements show gains on both gcc and MSVC) |
+| `JSON_PRINT_UTF16_SUPPORT` | 0 | Convert control characters to `\u00XX` when printing; when off, the NUL byte is written as the `\0` escape |
+| `JSON_PARSE_NUL_ESCAPE` | 1 | Whether the parser accepts the `\0` escape and restores a real NUL byte (see below) |
 | `USING_SMALL_LUT` | 0 | Use the small lookup table in the numeric engine |
+
+> **About the NUL byte and the `\0` escape (syntax/literal boundary)**
+>
+> After `\u0000` is parsed into the DOM it is a real 0 byte. With the default `JSON_PRINT_UTF16_SUPPORT=0`, `char_escape_lut` returns `48` (`'0'`) for that byte, so the print side writes the two-character `\0` escape: the output no longer contains an embedded NUL (`strlen(out)` agrees with the returned `len`). The parse side, with `JSON_PARSE_NUL_ESCAPE=1`, accepts `\0` and restores the 0 byte, so **parse → print → parse round-trips inside the library with no content loss**.
+> Setting `JSON_PARSE_NUL_ESCAPE` to **0** restores the old strict behavior: the parser rejects `\0` as an invalid escape, and it no longer matches the default print side. With `JSON_PRINT_UTF16_SUPPORT=1`, bytes 0x00–0x1f are emitted as standard `\u00XX` escapes instead, unaffected by this switch.
+> Note that `\0` is not a standard JSON escape, and with UTF16 support off the other C0 control characters are still emitted as raw bytes, so **the default output is not guaranteed to be strict RFC 8259 text**; enable `JSON_PRINT_UTF16_SUPPORT` for that. Also, `json_string_info_get` follows the C-string contract (the scan stops at the first NUL byte): length-aware content must be supplied by the caller via an explicit `info.len`, and printed data is used by `len`, not `strlen`.
 
 > **About the default JSON5 policy (important)**
 >
@@ -1467,7 +1476,7 @@ Related behavior switches (also in `json.c`):
 
 > **About compliance**
 >
-> If you need 100% conformance with [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark)'s strict validation, set `JSON_PARSE_EMPTY_KEY` to **1** and all other values to **0**.
+> If you need 100% conformance with [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark)'s strict validation, set `JSON_PARSE_EMPTY_KEY` to **1** and all other values to **0**; `JSON_PARSE_NUL_ESCAPE=0` is what rejects the non-standard `\0` escape.
 
 > All parse configurations apply **simultaneously to all three paradigms: editable DOM, SAX, and RAW**.
 
@@ -1751,7 +1760,7 @@ Every optimization in LJSON follows a closed loop, rather than "someone heard th
 
 | Assumed approach | Measured conclusion | Handling in the source |
 |--------------|----------|--------------|
-| Manual loop unrolling must be faster | **Slower under MSVC** | `#if defined(_MSC_VER)` → `JSON_MANUAL_LOOP_UNFOLD 0` |
+| Manual loop unrolling must be faster | It was **slower under MSVC** in early builds; recent measurements show **gains on both gcc and MSVC** | Dropped the `#if defined(_MSC_VER)` special case: `JSON_MANUAL_LOOP_UNFOLD 1` on both, still switchable with `-D...=0` |
 | All JSON5 features on is "more complete" | **One extra check per character fetch** on the hot path | Off by default, enable it yourself if needed |
 | Pre-allocating with local variables is faster | `json_sax_print_value` handled the same way as `_json_print_value_format` got slightly slower | Keep the two distinct implementations |
 
@@ -2880,6 +2889,8 @@ This table's return value **kills two birds with one stone**:
 
 So one lookup completes both "decide" and "look up the mapping", with **no branches at all**.
 
+> In non-UTF16 builds the entry for byte 0 is `48` (`'0'`), so an embedded NUL prints as `\0`; in UTF16 builds all of 0x00–0x1f return `1` (`ESCAPE_UTF16_VAL`) and take the six-byte `\u00XX` path. Whether the parser accepts `\0` is decided by `JSON_PARSE_NUL_ESCAPE`; see [5.5 Parse Configuration](#55-parse-configuration).
+>
 > The source even includes the code that generates this table in a comment, so it can be regenerated when the `JSON_PRINT_UTF16_SUPPORT` switch changes.
 
 **⑤ Why "small and refined" matters**
@@ -3354,20 +3365,16 @@ And the escape scan when printing:
 
 **Benefit**: loop control (compare + jump) drops from "once per character" to "once per 8 characters", and the compiler gets more instruction-scheduling room.
 
-**Note**: this switch is **configurable**, and **defaults to 0 under MSVC**:
+**Note**: this switch is **configurable**, and **defaults to 1 on both gcc and MSVC** (disable it with `-DJSON_MANUAL_LOOP_UNFOLD=0`):
 
 ```c
 #ifndef JSON_MANUAL_LOOP_UNFOLD
-#if defined(_MSC_VER)
-/* MSVC's performance deteriorates after using unfolding */
-#define JSON_MANUAL_LOOP_UNFOLD         0
-#else
+/* Enabling it improves performance on both gcc and MSVC */
 #define JSON_MANUAL_LOOP_UNFOLD         1
-#endif
 #endif
 ```
 
-The source comment says plainly "MSVC's performance deteriorates after using unfolding". **That is the engineering attitude: worship no optimization technique, let measurements decide.**
+The source comment says plainly "Enabling it improves performance on both gcc and MSVC". Early builds defaulted to 0 under MSVC (unrolling was slower there at the time — the table in 7.1 records that trace), but recent measurements show gains on both compilers, so it is now enabled everywhere. **That is the engineering attitude: worship no optimization technique, let measurements decide.**
 
 LJSON handles configuration with `#if` rather than a runtime `if`; skipping whitespace, for example:
 
@@ -3406,7 +3413,8 @@ The same technique also appears in:
 | `JSON_PARSE_SPECIAL_QUOTES` | Branches for single-quoted/unquoted keys generate no code |
 | `JSON_PARSE_SPECIAL_CHAR` | Special-character checks generate no code |
 | `JSON_ERROR_PRINT_ENABLE` | All `JsonErr` become the empty statement `do {} while(0)` |
-| `JSON_PRINT_UTF16_SUPPORT` | The `\u00XX` escape path and related tables generate no code |
+| `JSON_PRINT_UTF16_SUPPORT` | The `\u00XX` escape path and related tables generate no code; the NUL byte uses the `\0` escape instead |
+| `JSON_PARSE_NUL_ESCAPE` | No restore branch for the `\0` escape is generated; the parser rejects it as invalid |
 | `JSON_MANUAL_LOOP_UNFOLD` | No unrolled version is generated, only the compact loop |
 | `JSON_SAX_APIS_SUPPORT` | All SAX-related code is not compiled |
 | `USING_SMALL_LUT` | Switch to small lookup tables, code section about 5 KB smaller |
@@ -3579,7 +3587,7 @@ Additional items introduced by RAW mode (read together with the table above):
 | Independent index unrolling (data decorrelation) | Microarchitecture | `_is_special_char(s[0..7])`, `IS_BLANK(str[0..7])` | Serial dependency chains, loop control |
 | `prev` continued lookup + constant keys | Data structure | `prev` of `json_get_object_item` / `DEF_LJSON_STR` | Restarting from the list head each round, repeated `strlen` and hashing |
 | `INLINE_ATTR` / `FALLTHROUGH_ATTR` | Compiler | `_json_parse_string_quick` / `case ','` in `next4` | Function boundary overhead, extra jumps |
-| Compile-time configuration (code that does not exist) | Compiler | `JSON_MANUAL_LOOP_UNFOLD` / `JSON_PARSE_SKIP_COMMENT`, etc. | Runtime switch checks, i-cache for unused branches |
+| Compile-time configuration (code that does not exist) | Compiler | `JSON_MANUAL_LOOP_UNFOLD` / `JSON_PARSE_NUL_ESCAPE` / `JSON_PARSE_SKIP_COMMENT`, etc. | Runtime switch checks, i-cache for unused branches |
 | Empty-container direct output, one-shot total reservation for unformat | Microarchitecture | `val_offset == dom_cnt` / `L0+E+4N+128` in `rjson_print_common` | Pushing empty containers, per-value capacity checks |
 | Original number slices (`JSON_RNUM`) | Algorithm | `rjson_get_number_value` parses on demand | Numeric conversion not needed at parse time |
 | `NOINLINE_ATTR` keeps the two print loops from being merged | Compiler | `_rjson_print_format` / `_rjson_print_unformat` | Indentation branches polluting the compact-print hot path (~10% throughput) |
@@ -3784,7 +3792,7 @@ Yes. Just compile `jnum.c` and include `jnum.h`; it does not depend on `json.h`.
 It agrees within the precision range and always outputs the shortest exact representation. For strict standard library behavior, use `-DJSON_DTOA_ALGORITHM=1` to switch to `sprintf`.
 
 **Q9: Is Windows supported?**
-Yes. Open `MSC\ljson\ljson.sln` with Visual Studio 2022; MinGW also works. Under MSVC the library automatically turns off manual loop unrolling (`JSON_MANUAL_LOOP_UNFOLD=0`) and makes `jnum_atoi` and friends non-inline, because measurements showed that is faster.
+Yes. Open `MSC\ljson\ljson.sln` with Visual Studio 2022; MinGW also works. Under MSVC the library automatically turns off manual loop unrolling **in the numeric engine** (`JNUM_MANUAL_LOOP_UNFOLD=0`) and makes `jnum_atoi` and friends non-inline, because measurements showed that is faster; `JSON_MANUAL_LOOP_UNFOLD` in `json.c` is enabled by default on both gcc and MSVC (see [7.17](#717-branch-prediction-compile-time-configuration-and-loop-unrolling)).
 
 **Q10: How large a file can it handle?**
 Theoretically there is no limit. The SAX file-stream mode (mode 7) uses **constant-level** memory; RAW's tape is decoupled from file size, and on the 1.7 GB citm_catalog all LJSON modes complete normally while yyjson's pool mode fails allocation due to excessive reservation.

@@ -60,12 +60,8 @@ extern int dragonbox_dtoa(double num, char *buffer);
 
 /* Whether to use manual loop unfolding */
 #ifndef JSON_MANUAL_LOOP_UNFOLD
-#if defined(_MSC_VER)
-/* MSVC's performance deteriorates after using unfolding */
-#define JSON_MANUAL_LOOP_UNFOLD         0
-#else
+/* Enabling it improves performance on both gcc and MSVC */
 #define JSON_MANUAL_LOOP_UNFOLD         1
-#endif
 #endif
 
 /* Whether to allow C-like single-line comments and multi-line comments */
@@ -81,6 +77,14 @@ extern int dragonbox_dtoa(double num, char *buffer);
 /* Whether to allow empty key */
 #ifndef JSON_PARSE_EMPTY_KEY
 #define JSON_PARSE_EMPTY_KEY            0
+#endif
+
+/* Syntax/literal boundary: whether the parser accepts the '\\0' escape
+ * that json_str_to_escaped() emits for an embedded NUL byte.
+ * Keep it in sync with the print side so parse-print-parse round-trips work;
+ * set it to 0 to restore the old strict behavior (reject '\\0'). */
+#ifndef JSON_PARSE_NUL_ESCAPE
+#define JSON_PARSE_NUL_ESCAPE           1
 #endif
 
 /* Whether to allow special characters such as newline in the string */
@@ -116,6 +120,11 @@ extern int dragonbox_dtoa(double num, char *buffer);
 /* Whether to allow characters other than spaces after finishing parsing */
 #ifndef JSON_PARSE_FINISHED_CHAR
 #define JSON_PARSE_FINISHED_CHAR        0
+#endif
+
+/* Whether to allow printing special char to UTF16 */
+#ifndef JSON_PRINT_UTF16_SUPPORT
+#define JSON_PRINT_UTF16_SUPPORT        0
 #endif
 
 /**************** debug ****************/
@@ -183,7 +192,6 @@ extern int dragonbox_dtoa(double num, char *buffer);
 #define JSON_POOL_MEM_SIZE_DEF          8192
 
 /* print choice size */
-#define JSON_PRINT_UTF16_SUPPORT        0
 #define JSON_PRINT_NUM_INIT_DEF         1024
 #define JSON_PRINT_NUM_PLUS_DEF         64
 #define JSON_PRINT_DEPTH_DEF            16
@@ -464,6 +472,7 @@ static inline char _is_escape_char(uint8_t val)
             case '\r': ch = 'r' ; break;
             case '\t': ch = 't' ; break;
             case '\v': ch = 'v' ; break;
+            case '\0': ch = escape_utf16 ? 1 : '0' ; break;
             default: ch = i < ' ' && escape_utf16 ? 1 : 0; break;
             }
             if ((i & 0xF) == 0)
@@ -491,7 +500,7 @@ static inline char _is_escape_char(uint8_t val)
         1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 98 , 116, 110, 118, 102, 114, 1  , 1  ,
         1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  , 1  ,
 #else
-        0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 98 , 116, 110, 118, 102, 114, 0  , 0  ,
+        48 , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 98 , 116, 110, 118, 102, 114, 0  , 0  ,
         0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
 #endif
         0  , 0  , 34 , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  , 0  ,
@@ -689,6 +698,9 @@ int json_escaped_to_str(char *dst, const char *str, uint32_t len)
             case '\'': *cur++ = '\''; break;
             case '\\': *cur++ = '\\'; break;
             case '/' : *cur++ = '/' ; break;
+#if JSON_PARSE_NUL_ESCAPE
+            case '0' : *cur++ = '\0'; break;
+#endif
 #if JSON_PARSE_SPECIAL_CHAR
             case '\r': if (*str == '\n') ++str; break;
             case '\n': break;
@@ -741,6 +753,9 @@ int json_escaped_mv_str(char *str, uint32_t len)
             case '\'': *cur++ = '\''; break;
             case '\\': *cur++ = '\\'; break;
             case '/' : *cur++ = '/' ; break;
+#if JSON_PARSE_NUL_ESCAPE
+            case '0' : *cur++ = '\0'; break;
+#endif
 #if JSON_PARSE_SPECIAL_CHAR
             case '\r': if (*str == '\n') ++str; break;
             case '\n': break;
@@ -2084,6 +2099,7 @@ int rjson_string_info_get(const char *str, json_strinfo_t *pinfo)
             case '\"':
                 escaped = 1;
                 ret = -1;
+                break;
             default:
 #if JSON_PRINT_UTF16_SUPPORT
                 if ((unsigned char)str[i] < ' ') {
@@ -5078,6 +5094,9 @@ static int _json_parse_string_reuse(json_parse_t *parse_ptr,
             case '\'': *ptr++ = '\''; break;
             case '\\': *ptr++ = '\\'; break;
             case '/' : *ptr++ = '/' ; break;
+#if JSON_PARSE_NUL_ESCAPE
+            case '0' : *ptr++ = '\0'; break;
+#endif
 #if JSON_PARSE_SPECIAL_CHAR
             case '\r': if (*str == '\n') ++str; break;
             case '\n': break;

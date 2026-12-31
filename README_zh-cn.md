@@ -1348,8 +1348,9 @@ make O=obj-arm CROSS_COMPILE=arm-linux-gnueabihf- && make O=obj-arm DESTDIR=./in
 
 使用 `Visual Studio 2022` 打开 `MSC\ljson\ljson.sln` 直接构建。
 
-> 注：MSVC 下 `JSON_MANUAL_LOOP_UNFOLD` 与 `JNUM_MANUAL_LOOP_UNFOLD` 默认置 **0**（MSVC 上手工展开反而变慢），
+> 注：`jnum.c` 中的 `JNUM_MANUAL_LOOP_UNFOLD` 在 MSVC 下默认置 **0**（数值引擎的手工展开在 MSVC 上反而变慢），
 > `jnum.h` 中的 `jnum_atoi` 等函数在 MSVC 下也不使用 `inline`（MSVC 使用 inline 后性能下降）。这些都是库内部自动处理的。
+> 与之不同，`json.c` 的 `JSON_MANUAL_LOOP_UNFOLD` 现在在 **gcc 与 MSVC 下都默认为 1**（最新实测在两个编译器上展开均有提升），详见 [7.17 分支预测、编译期配置与循环展开](#717-分支预测-编译期配置与循环展开)。
 
 对比测试程序位于 `benchmark`：
 
@@ -1447,6 +1448,7 @@ gcc -DJSON_ERROR_PRINT_ENABLE=1 -o ljson json.c jnum.c json_test.c -O2 -W -Wall
 | `JSON_PARSE_LAST_COMMA` | 1 | 是否允许数组/对象最后一个元素带尾逗号 | ✅ |
 | `JSON_PARSE_EMPTY_KEY` | 0 | 是否允许键为空字符串 | ❌ |
 | `JSON_PARSE_SPECIAL_CHAR` | 1 | 是否允许字符串中有特殊字符（如换行符） | ✅ |
+| `JSON_PARSE_NUL_ESCAPE` | 1 | 是否接受 `\0` 转义（打印侧为内嵌 0 字符生成的转义），置 0 恢复拒绝该转义的旧行为 | ❌ |
 | `JSON_PARSE_SPECIAL_QUOTES` | **0** | 是否允许单引号字符串/键、无引号键 | ✅ |
 | `JSON_PARSE_HEX_NUM` | 1 | 是否允许十六进制数（如 `0xFF`） | ✅ |
 | `JSON_PARSE_SPECIAL_NUM` | 1 | 是否允许特殊数字：`+99` `.1234` `10.` `001` 等 | ✅ |
@@ -1460,9 +1462,16 @@ gcc -DJSON_ERROR_PRINT_ENABLE=1 -o ljson json.c jnum.c json_test.c -O2 -W -Wall
 | 宏 | 默认值 | 说明 |
 |----|:------:|------|
 | `JSON_DTOA_ALGORITHM` | 0 | 浮点转字符串算法（见 5.2） |
-| `JSON_MANUAL_LOOP_UNFOLD` | 1（MSVC 为 0） | 是否手工展开解析/打印循环 |
-| `JSON_PRINT_UTF16_SUPPORT` | 0 | 打印时是否把控制字符转成 `\u00XX` |
+| `JSON_MANUAL_LOOP_UNFOLD` | 1 | 是否手工展开解析/打印循环（gcc 与 MSVC 实测均有提升） |
+| `JSON_PRINT_UTF16_SUPPORT` | 0 | 打印时是否把控制字符转成 `\u00XX`；关闭时 0 字符写成 `\0` 转义 |
+| `JSON_PARSE_NUL_ESCAPE` | 1 | 解析侧是否接受 `\0` 转义并还原成真正的 0 字符（见下文） |
 | `USING_SMALL_LUT` | 0 | 数值引擎是否用小查找表 |
+
+> **关于 0 字符与 `\0` 转义（语法/字面量边界）**
+>
+> `\u0000` 解析进 DOM 后是真正的 0 字节。默认 `JSON_PRINT_UTF16_SUPPORT=0` 时，`char_escape_lut` 对 0 字节返回 `48`（`'0'`），打印侧把它写成两字符的 `\0` 转义，输出不再含内嵌 NUL（`strlen(out)` 与返回的 `len` 一致）；解析侧由 `JSON_PARSE_NUL_ESCAPE=1` 接受 `\0` 并还原成 0 字节，**parse → print → parse 在库内完整往返、内容不丢**。
+> 把 `JSON_PARSE_NUL_ESCAPE` 置 **0** 即回到旧的严格行为：解析侧按非法转义拒绝 `\0`，此时与默认打印侧不再配套。`JSON_PRINT_UTF16_SUPPORT=1` 时 0~0x1f 统一输出标准 `\u0000` 形式的 `\u00XX`，不受该开关影响。
+> 注意 `\0` 不是标准 JSON 转义，且关闭 UTF16 时其余 C0 控制字符仍原样输出，所以**默认输出不保证是严格 RFC 8259 文本**；需要严格文本请开启 `JSON_PRINT_UTF16_SUPPORT`。另外 `json_string_info_get` 遵守 C 字符串契约（扫描在第一个 0 字符处停止），长度感知的内容由调用方显式填写 `info.len`，打印侧按 `len` 使用而非 `strlen`。
 
 > **关于 JSON5 的默认策略（重要）**
 >
@@ -1475,7 +1484,7 @@ gcc -DJSON_ERROR_PRINT_ENABLE=1 -o ljson json.c jnum.c json_test.c -O2 -W -Wall
 
 > **关于合规性**
 >
-> 如果需要 100% 符合 [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) 的严格校验，请把 `JSON_PARSE_EMPTY_KEY` 置 **1**，其它值全部置 **0**。
+> 如果需要 100% 符合 [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) 的严格校验，请把 `JSON_PARSE_EMPTY_KEY` 置 **1**，其它值全部置 **0**；其中 `JSON_PARSE_NUL_ESCAPE=0` 负责拒绝非标准的 `\0` 转义。
 
 > 所有解析配置对**可编辑 DOM、SAX、RAW 三套范式同时生效**。
 
@@ -1762,7 +1771,7 @@ LJSON 的每一项优化都遵循一个闭环，而不是"听说这样快就加�
 
 | 想当然的做法 | 实测结论 | 源码里的处理 |
 |--------------|----------|--------------|
-| 手工循环展开一定更快 | **MSVC 下反而变慢** | `#if defined(_MSC_VER)` → `JSON_MANUAL_LOOP_UNFOLD 0` |
+| 手工循环展开一定更快 | 早期在 **MSVC 下反而变慢**，最新实测在 gcc 与 MSVC 上**均有提升** | 从 `#if defined(_MSC_VER)` 特判改为两者都默认 `JSON_MANUAL_LOOP_UNFOLD 1`，仍可 `-D...=0` 关闭 |
 | JSON5 全开更"完整" | 热路径上**每次取字符多一次判断** | 默认关闭，需要的人自己开 |
 | 使用局部变量预先分配更快 | json_sax_print_value 按 _json_print_value_format 同样处理变慢了一点 | 保留2者各自不同的实现 |
 
@@ -2910,6 +2919,8 @@ static inline char _is_escape_char(uint8_t val)
 
 于是一次查表同时完成了"判断"和"查映射"两件事，且**完全没有分支**。
 
+> 非 UTF16 构建下 0 字节对应的表项是 `48`（`'0'`），内嵌 0 字符因此打印成 `\0`；UTF16 构建下 0~0x1f 全部返回 `1`（`ESCAPE_UTF16_VAL`），走 `\u00XX` 六字节路径。解析侧由 `JSON_PARSE_NUL_ESCAPE` 决定是否接受 `\0`，见 [5.5 解析配置](#55-解析配置)。
+>
 > 这张表甚至把生成它的代码写在源码注释里，方便 `JSON_PRINT_UTF16_SUPPORT` 开关切换时重新生成。
 
 **⑤ 为什么"小而精"很重要**
@@ -3390,20 +3401,16 @@ static inline u64x2_t u128_mul(uint64_t x, uint64_t y)
 
 **收益**：循环控制（比较 + 跳转）从"每字符 1 次"降到"每 8 字符 1 次"，同时给编译器更大的指令调度空间。
 
-**注意**：这个开关是**可配置的**，且 **MSVC 下默认为 0**：
+**注意**：这个开关是**可配置的**，且 **gcc 与 MSVC 下均默认为 1**（可用 `-DJSON_MANUAL_LOOP_UNFOLD=0` 关闭）：
 
 ```c
 #ifndef JSON_MANUAL_LOOP_UNFOLD
-#if defined(_MSC_VER)
-/* MSVC's performance deteriorates after using unfolding */
-#define JSON_MANUAL_LOOP_UNFOLD         0
-#else
+/* Enabling it improves performance on both gcc and MSVC */
 #define JSON_MANUAL_LOOP_UNFOLD         1
-#endif
 #endif
 ```
 
-源码注释直白地写着"MSVC 使用展开后性能反而下降"。**这就是工程态度：不迷信任何优化手段，用实测决定。**
+源码注释直白地写着 "Enabling it improves performance on both gcc and MSVC"。早期版本曾在 MSVC 下默认置 0（当时实测展开反而变慢，7.1 的表格记下了这段痕迹），最新实测在两个编译器上展开均有提升，因此统一开启。**这就是工程态度：不迷信任何优化手段，用实测决定。**
 LJSON 用 `#if` 而不是运行时 `if` 来处理配置，例如跳过空白：
 
 ```c
@@ -3441,7 +3448,8 @@ static inline void _skip_blank(json_parse_t *parse_ptr)
 | `JSON_PARSE_SPECIAL_QUOTES` | 单引号/无引号键的分支完全不生成代码 |
 | `JSON_PARSE_SPECIAL_CHAR` | 特殊字符检查完全不生成代码 |
 | `JSON_ERROR_PRINT_ENABLE` | 所有 `JsonErr` 变成空语句 `do {} while(0)` |
-| `JSON_PRINT_UTF16_SUPPORT` | `\u00XX` 转义路径与相关查表不生成代码 |
+| `JSON_PRINT_UTF16_SUPPORT` | `\u00XX` 转义路径与相关查表不生成代码，0 字符改走 `\0` 转义 |
+| `JSON_PARSE_NUL_ESCAPE` | 不生成 `\0` 转义的还原分支，解析时按非法转义拒绝 |
 | `JSON_MANUAL_LOOP_UNFOLD` | 不生成展开版本，只保留紧凑循环 |
 | `JSON_SAX_APIS_SUPPORT` | SAX 相关代码整体不编译 |
 | `USING_SMALL_LUT` | 换用小查找表，代码段小约 5 KB |
@@ -3622,7 +3630,7 @@ canada.json 是浮点密集的地理数据；RAW 保存数字原文切片，打�
 | 独立索引展开（数据去关联） | 微架构 | `_is_special_char(s[0..7])`、`IS_BLANK(str[0..7])` | 串行依赖链、循环控制 |
 | `prev` 接续查找 + 常量化 key | 数据结构 | `json_get_object_item` 的 `prev` / `DEF_LJSON_STR` | 每轮从链表头重走、`strlen` 与哈希重算 |
 | `INLINE_ATTR` / `FALLTHROUGH_ATTR` | 编译器 | `_json_parse_string_quick` / `next4` 的 `case ','` | 函数边界开销、多余跳转 |
-| 编译期配置（不存在的代码） | 编译器 | `JSON_MANUAL_LOOP_UNFOLD` / `JSON_PARSE_SKIP_COMMENT` 等 | 运行期开关判断、未用分支的 i-cache |
+| 编译期配置（不存在的代码） | 编译器 | `JSON_MANUAL_LOOP_UNFOLD` / `JSON_PARSE_NUL_ESCAPE` / `JSON_PARSE_SKIP_COMMENT` 等 | 运行期开关判断、未用分支的 i-cache |
 | 容器判空直接输出、unformat 一次性预留总容量 | 微架构 | `val_offset == dom_cnt` / `rjson_print_common` 的 `L0+E+4N+128` | 空容器压栈、每值容量检查 |
 | 数字原文切片（`JSON_RNUM`） | 算法 | `rjson_get_number_value` 按需解析 | 解析期不需要的数值转换 |
 | `NOINLINE_ATTR` 防止两条打印循环被归并 | 编译器 | `_rjson_print_format` / `_rjson_print_unformat` | 缩进分支污染压缩打印热路径（约 10% 吞吐） |
@@ -3827,7 +3835,7 @@ yyjson 在只读路径上做了四项激进优化（架构上约等于"LJSON 的
 在精度范围内一致，且始终输出最短精确表示。若需要严格的标准库行为，用 `-DJSON_DTOA_ALGORITHM=1` 切到 `sprintf`。
 
 **Q9：支持 Windows 吗？**
-支持。用 Visual Studio 2022 打开 `MSC\ljson\ljson.sln`；MinGW 也可编译。MSVC 下库会自动关闭手工循环展开（`JSON_MANUAL_LOOP_UNFOLD=0`）并把 `jnum_atoi` 等改为非 inline，因为实测那样更快。
+支持。用 Visual Studio 2022 打开 `MSC\ljson\ljson.sln`；MinGW 也可编译。MSVC 下库会自动关闭**数值引擎**的手工展开（`JNUM_MANUAL_LOOP_UNFOLD=0`）并把 `jnum_atoi` 等改为非 inline，因为实测那样更快；`json.c` 的 `JSON_MANUAL_LOOP_UNFOLD` 则在 gcc 与 MSVC 下都默认开启（见 [7.17](#717-分支预测-编译期配置与循环展开)）。
 
 **Q10：可以处理多大的文件？**
 理论上没有上限。SAX 文件流模式（模式 7）的内存占用是**常数级**；RAW 的 tape 与文件大小解耦，1.7 GB 的 citm_catalog 上 LJSON 全部模式正常完成，而 yyjson 内存池模式因预留过大而分配失败。
