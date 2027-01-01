@@ -143,7 +143,7 @@ extern int dragonbox_dtoa(double num, char *buffer);
 #define JsonParseErr(p, o, s)   do {                                \
     if ((p)->str) {                                                 \
         char ptmp[32] = {0};                                        \
-        strncpy(ptmp, (p)->str + (p)->offset + (o), 31);            \
+        strncpy(ptmp, (p)->str + (o), 31);                          \
         JsonErr("====%s====\n%s\n", s, ptmp);                       \
     } else {                                                        \
         JsonErr("%s\n", s);                                         \
@@ -4345,7 +4345,7 @@ static int _parse_strlen(json_parse_t *parse_ptr, char end_ch UNUSED_END_CH, int
     }
 
 err:
-    JsonParseErr(parse_ptr, 0, "str format err!");
+    JsonParseErr(parse_ptr, parse_ptr->offset, "str format err!");
     return -1;
 }
 
@@ -4389,7 +4389,7 @@ static int _json_parse_string(json_parse_t *parse_ptr,
     return len;
 
 err:
-    JsonParseErr(parse_ptr, 0, "parse string failed!");
+    JsonParseErr(parse_ptr, parse_ptr->offset, "parse string failed!");
     return -1;
 }
 
@@ -4408,7 +4408,7 @@ static int _json_parse_key(json_parse_t *parse_ptr, json_string_t *jkey)
 #endif
         if (unlikely(str[1] == str[0])) {
 #if !JSON_PARSE_EMPTY_KEY
-            JsonParseErr(parse_ptr, 0, "key is empty!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "key is empty!");
             goto err;
 #else
             _UPDATE_PARSE_OFFSET(2);
@@ -4425,7 +4425,7 @@ static int _json_parse_key(json_parse_t *parse_ptr, json_string_t *jkey)
         parse_ptr->skip_blank(parse_ptr);
         _get_parse_ptr(parse_ptr, 0, 1, &str);
         if (unlikely(*str != ':')) {
-            JsonParseErr(parse_ptr, 0, "key is not before ':'");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "key is not before ':'");
             goto err;
         }
         _UPDATE_PARSE_OFFSET(1);
@@ -4435,7 +4435,7 @@ static int _json_parse_key(json_parse_t *parse_ptr, json_string_t *jkey)
 #if JSON_PARSE_SPECIAL_QUOTES
         if (unlikely(*str == ':')) {
 #if !JSON_PARSE_EMPTY_KEY
-            JsonParseErr(parse_ptr, 0, "key is empty!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "key is empty!");
             goto err;
 #else
             _UPDATE_PARSE_OFFSET(1);
@@ -4454,7 +4454,7 @@ static int _json_parse_key(json_parse_t *parse_ptr, json_string_t *jkey)
         }
         break;
 #else
-        JsonParseErr(parse_ptr, 0, "key is not started with quotes!");
+        JsonParseErr(parse_ptr, parse_ptr->offset, "key is not started with quotes!");
         goto err;
 #endif
     }
@@ -4607,7 +4607,7 @@ static int _json_parse_single_value(json_parse_t *parse_ptr, char *str, json_str
     case '5': case '6': case '7': case '8': case '9':
         bak = str;
         if (unlikely((kinfo->type = _json_parse_number((const char **)&str, pnum)) == JSON_NULL)) {
-            JsonParseErr(parse_ptr, 0, "Not number!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "Not number!");
             goto err;
         }
         _UPDATE_PARSE_OFFSET(str - bak);
@@ -4619,7 +4619,7 @@ static int _json_parse_single_value(json_parse_t *parse_ptr, char *str, json_str
             pnum->vbool = false;
             _UPDATE_PARSE_OFFSET(5);
         } else {
-            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "invalid next ptr!");
             goto err;
         }
         break;
@@ -4629,7 +4629,7 @@ static int _json_parse_single_value(json_parse_t *parse_ptr, char *str, json_str
             pnum->vbool = true;
             _UPDATE_PARSE_OFFSET(4);
         } else {
-            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "invalid next ptr!");
             goto err;
         }
         break;
@@ -4648,7 +4648,7 @@ static int _json_parse_single_value(json_parse_t *parse_ptr, char *str, json_str
             break;
         }
 #endif
-        JsonParseErr(parse_ptr, 0, "invalid next ptr!");
+        JsonParseErr(parse_ptr, parse_ptr->offset, "invalid next ptr!");
         goto err;
 
 #if JSON_PARSE_SPECIAL_DOUBLE
@@ -4658,13 +4658,13 @@ static int _json_parse_single_value(json_parse_t *parse_ptr, char *str, json_str
             pnum->vlhex = 0x7FF0000000000000;
             _UPDATE_PARSE_OFFSET(3);
         } else {
-            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "invalid next ptr!");
             goto err;
         }
         break;
 #endif
     default:
-        JsonParseErr(parse_ptr, 0, "invalid next ptr!");
+        JsonParseErr(parse_ptr, parse_ptr->offset, "invalid next ptr!");
         goto err;
     }
 
@@ -4784,7 +4784,7 @@ next4:
                 retry = false;
                 goto next4;
             }
-            JsonParseErr(parse_ptr, 0, "invalid object or array!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "invalid object or array!");
             goto err;
         }
     }
@@ -5027,7 +5027,7 @@ next:
     *ppstr = ptr;
     return len;
 err:
-    JsonParseErr(parse_ptr, 0, "parse string failed!");
+    JsonParseErr(parse_ptr, parse_ptr->offset, "parse string failed!");
     return -1;
 }
 
@@ -5162,7 +5162,7 @@ static int _json_parse_string_reuse(json_parse_t *parse_ptr,
 err:
     *ppstr = NULL;
     memset(pinfo, 0, sizeof(*pinfo));
-    JsonParseErr(parse_ptr, 0, "parse string failed!");
+    JsonParseErr(parse_ptr, parse_ptr->offset, "parse string failed!");
     return -1;
 }
 
@@ -5264,7 +5264,7 @@ next2:
 #endif
         if (unlikely(str[1] == str[0])) {
 #if !JSON_PARSE_EMPTY_KEY
-            JsonParseErr(parse_ptr, 0, "key is empty!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "key is empty!");
             goto err;
 #else
             _UPDATE_PARSE_OFFSET(2);
@@ -5284,7 +5284,7 @@ next2:
             _skip_str_small_blank(parse_ptr);
             str = parse_ptr->str + parse_ptr->offset;
             if (unlikely(*str != ':')) {
-                JsonParseErr(parse_ptr, 0, "key is not before ':'");
+                JsonParseErr(parse_ptr, parse_ptr->offset, "key is not before ':'");
                 goto err;
             }
         }
@@ -5297,7 +5297,7 @@ next2:
 #if JSON_PARSE_SPECIAL_QUOTES
         if (unlikely(*str == ':')) {
 #if !JSON_PARSE_EMPTY_KEY
-            JsonParseErr(parse_ptr, 0, "key is empty!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "key is empty!");
             goto err;
 #else
             _UPDATE_PARSE_OFFSET(1);
@@ -5318,7 +5318,7 @@ next2:
         str = parse_ptr->str + parse_ptr->offset;
         break;
 #else
-        JsonParseErr(parse_ptr, 0, "key is not started with quotes!");
+        JsonParseErr(parse_ptr, parse_ptr->offset, "key is not started with quotes!");
         goto err;
 #endif
     }
@@ -5382,7 +5382,7 @@ next3:
     case '5': case '6': case '7': case '8': case '9':
         bak = str;
         if (unlikely((item->ikey.type = _json_parse_number((const char **)&str, &item->value.vnum)) == JSON_NULL)) {
-            JsonParseErr(parse_ptr, 0, "Not number!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "Not number!");
             goto err;
         }
         _UPDATE_PARSE_OFFSET(str - bak);
@@ -5413,7 +5413,7 @@ next3:
             item->value.vnum.vbool = false;
             _UPDATE_PARSE_OFFSET(5);
         } else {
-            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "invalid next ptr!");
             goto err;
         }
         break;
@@ -5423,7 +5423,7 @@ next3:
             item->value.vnum.vbool = true;
             _UPDATE_PARSE_OFFSET(4);
         } else {
-            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "invalid next ptr!");
             goto err;
         }
         break;
@@ -5442,7 +5442,7 @@ next3:
             break;
         }
 #endif
-        JsonParseErr(parse_ptr, 0, "invalid next ptr!");
+        JsonParseErr(parse_ptr, parse_ptr->offset, "invalid next ptr!");
         goto err;
 
 #if JSON_PARSE_SPECIAL_DOUBLE
@@ -5452,13 +5452,13 @@ next3:
             item->value.vnum.vlhex = 0x7FF0000000000000;
             _UPDATE_PARSE_OFFSET(3);
         } else {
-            JsonParseErr(parse_ptr, 0, "invalid next ptr!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "invalid next ptr!");
             goto err;
         }
         break;
 #endif
     default:
-        JsonParseErr(parse_ptr, 0, "invalid next ptr!");
+        JsonParseErr(parse_ptr, parse_ptr->offset, "invalid next ptr!");
         goto err;
     }
 
@@ -5501,7 +5501,7 @@ next4:
                 retry = false;
                 goto next4;
             }
-            JsonParseErr(parse_ptr, 0, "invalid object or array!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "invalid object or array!");
             goto err;
         }
     }
@@ -5689,7 +5689,7 @@ static inline int _json_sax_parse_string(json_parse_t *parse_ptr,
 
     return len;
 err:
-    JsonParseErr(parse_ptr, 0, "parse string failed!");
+    JsonParseErr(parse_ptr, parse_ptr->offset, "parse string failed!");
     return -1;
 }
 
@@ -5818,7 +5818,7 @@ next4:
                 goto next4;
             }
         } else {
-            JsonParseErr(parse_ptr, 0, "invalid object or array!");
+            JsonParseErr(parse_ptr, parse_ptr->offset, "invalid object or array!");
             goto err;
         }
     }
